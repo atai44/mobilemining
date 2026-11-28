@@ -711,7 +711,7 @@ await shot('09-mined');
   const went = await page.waitForFunction(() => document.querySelector('[data-testid=pager]')?.innerText.includes('1/2'), null, { timeout: 5000 }).then(() => true, () => false);
   const sc = await page.$eval('[data-testid=image-reader]', (e) => { e.scrollTop = e.scrollHeight; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await page.mouse.move(sc.x, sc.y);
-  for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); }
+  for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); } // (deltas are scaled down on this emulated phone)
   const scrolled = await page.waitForFunction(() => document.querySelector('[data-testid=pager]')?.innerText.includes('2/2'), null, { timeout: 5000 }).then(() => true, () => false);
   check(went && scrolled, `PDF: jump to a page by number, and scroll on past the end of a page to turn it (${went}, ${scrolled})`);
   await pdfText('text-ruby.pdf');
@@ -874,7 +874,7 @@ await shot('09-mined');
   // Patterns list the words they match: wildcards, and kanji described by their parts
   const pat = async (q) => {
     await page.fill('[data-testid=search-input]', q);
-    await page.waitForFunction(() => document.querySelector('[data-testid=pattern-results] .pattern-word, [data-testid=pattern-results] .error'), null, { timeout: 20_000 }).catch(() => {});
+    await page.waitForFunction((q) => document.querySelector('[data-testid=pattern-results]')?.dataset.q === q, q, { timeout: 20_000 }).catch(() => {});
     return page.$$eval('[data-testid=pattern-results] .pattern-word', (e) => e.map((x) => x.textContent));
   };
   const t0 = Date.now();

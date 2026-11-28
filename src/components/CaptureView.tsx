@@ -172,7 +172,7 @@ export function CaptureView() {
       </form>
 
       {listed && (
-        <div class="pattern-results" data-testid="pattern-results">
+        <div class="pattern-results" data-testid="pattern-results" data-q={listed.query}>
           {listed.error ? <p class="error small">{listed.error}</p> : <p class="muted small">{listed.matches.length ? `${listed.matches.length}${listed.more ? '+' : ''} words` : 'No match'}</p>}
           <div class="pattern-words" lang="ja">
             {listed.matches.map((w) => <button key={w} class="pattern-word" onClick={() => { setFromPattern(listed.query); setQuery(w); }}>{w}</button>)}
