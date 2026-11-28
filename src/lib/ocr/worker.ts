@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import * as ort from 'onnxruntime-web/wasm';
-import { detectLines, pageOrientation, readHandwriting, recognizeLine, runOcr, type Tensor } from './pipeline';
-import type { RGBAImage, WorkerRequest, WorkerResponse } from './types';
+import { detectLines, detectProb, linesFromProb, pageOrientation, readHandwriting, recognizeLine, runOcr, type Tensor } from './pipeline';
+import type { WorkerRequest, WorkerResponse } from './types';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -33,13 +33,13 @@ async function fetchWithProgress(url: string, label: string): Promise<Uint8Array
   return out;
 }
 
-async function init(base: string) {
+async function init(base: string, helper?: boolean) {
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   ort.env.wasm.proxy = false;
   const [detBuf, recBuf, oriBuf, dictJson] = await Promise.all([
     fetchWithProgress(base + 'models/det.onnx', 'detector'),
     fetchWithProgress(base + 'models/rec.onnx', 'recognizer'),
-    fetchWithProgress(base + 'models/ori.onnx', 'orientation').catch(() => null),
+    helper ? null : fetchWithProgress(base + 'models/ori.onnx', 'orientation').catch(() => null),
     fetch(base + 'models/rec_dict.json').then((r) => r.json() as Promise<string[]>),
   ]);
   const opts: ort.InferenceSession.SessionOptions = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -67,12 +67,11 @@ const serial = <T>(fn: () => Promise<T>): Promise<T> => {
   chain = p.catch(() => {});
   return p;
 };
-const images = new Map<number, RGBAImage>();
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
   if (msg.type === 'init') {
-    initPromise ??= init(msg.base);
+    initPromise ??= init(msg.base, msg.helper);
     try {
       await initPromise;
       post({ type: 'ready', backend: `wasm${ort.env.wasm.numThreads && ort.env.wasm.numThreads > 1 ? ` ×${ort.env.wasm.numThreads}` : ''}` });
@@ -83,12 +82,6 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     return;
   }
   try {
-    if (msg.type === 'image') {
-      images.clear(); // one photo at a time
-      images.set(msg.imageId, msg.src);
-      post({ type: 'ok', id: msg.id });
-      return;
-    }
     if (!initPromise) throw new Error('OCR engine not initialized');
     await initPromise;
     if (msg.type === 'run') {
@@ -102,19 +95,18 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       const chars = await serial(() => readHandwriting(msg.src, runner(() => rec!), dict));
       post({ type: 'written', id: msg.id, chars });
     } else if (msg.type === 'detect') {
-      const src = images.get(msg.imageId);
-      if (!src) throw new Error('Image is no longer loaded');
-      const geoms = await serial(() => detectLines(msg.det, src.width, src.height, msg.opts, runner(() => det!)));
+      const geoms = await serial(() => detectLines(msg.det, msg.width, msg.height, msg.opts, runner(() => det!)));
+      post({ type: 'detected', id: msg.id, geoms: geoms.map((g) => ({ quad: g.quad, vertical: g.vertical, score: g.score, mid: g.mid, width: g.width })) });
+    } else if (msg.type === 'detProb') {
+      const p = await serial(() => detectProb(msg.det, runner(() => det!)));
+      const data = new Float32Array(p.data); // a copy we own, so it can be handed over
+      post({ type: 'prob', id: msg.id, data, width: p.width, height: p.height }, [data.buffer]);
+    } else if (msg.type === 'detPost') {
+      const geoms = linesFromProb(msg.prob, msg.pw, msg.ph, msg.width, msg.height, msg.opts);
       post({ type: 'detected', id: msg.id, geoms: geoms.map((g) => ({ quad: g.quad, vertical: g.vertical, score: g.score, mid: g.mid, width: g.width })) });
     } else if (msg.type === 'rec') {
-      const src = images.get(msg.imageId);
-      if (!src) throw new Error('Image is no longer loaded');
-      const lines = await serial(async () => {
-        const out = [];
-        for (const g of msg.geoms) out.push(await recognizeLine(src, g, runner(() => rec!), dict));
-        return out;
-      });
-      post({ type: 'recognized', id: msg.id, lines });
+      const line = await serial(() => recognizeLine(msg.src, msg.geom, runner(() => rec!), dict));
+      post({ type: 'recognized', id: msg.id, line });
     }
   } catch (e) {
     post({ type: 'error', id: msg.id, message: String((e as Error)?.message ?? e) });

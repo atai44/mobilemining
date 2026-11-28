@@ -3,13 +3,16 @@ import { deleteNote, listNotes, saveNote, type MinedNote } from '../lib/db';
 import { client, MM_FIELDS, notesToTsv, sendToAnkiConnect, usesApi, viewNote } from '../lib/anki';
 import { saveFile } from '../lib/native';
 import { ensureAnkiSetup } from '../mining';
-import { settings, showToast } from '../store';
+import { refreshSavedScans, savedScans, settings, showToast } from '../store';
+import { openSavedScan } from '../scanActions';
 
 export function NotesView() {
   const [notes, setNotes] = useState<MinedNote[] | null>(null);
   const [busy, setBusy] = useState(false);
   const reload = () => listNotes().then(setNotes);
-  useEffect(() => { reload(); }, []);
+  useEffect(() => { reload(); void refreshSavedScans(); }, []);
+  const saved = new Set(savedScans.value.map((x) => x.id));
+  const openScan = (n: MinedNote) => openSavedScan(n.scan!.ref, n.scan!.page).catch((e) => showToast(String(e.message ?? e), 'error'));
 
   const st = settings.value;
   const canSend = usesApi(st);
@@ -113,14 +116,14 @@ export function NotesView() {
       {!notes.length && <p class="muted center">Empty</p>}
       <ul class="note-list">
         {notes.map((n) => (
-          <NoteItem key={n.id} n={n} canSend={canSend} onView={n.ankiNoteId && canSend ? () => viewNote(st, n.ankiNoteId!).catch((e) => showToast(String(e.message ?? e), 'error')) : undefined} onSend={async () => { await send(n); reload(); }} onUnmark={() => unmark(n)} onDelete={async () => { await deleteNote(n.id!); reload(); }} />
+          <NoteItem key={n.id} n={n} canSend={canSend} onView={n.ankiNoteId && canSend ? () => viewNote(st, n.ankiNoteId!).catch((e) => showToast(String(e.message ?? e), 'error')) : undefined} onSend={async () => { await send(n); reload(); }} onUnmark={() => unmark(n)} onScan={n.scan && saved.has(n.scan.ref) ? () => openScan(n) : undefined} onDelete={async () => { await deleteNote(n.id!); reload(); }} />
         ))}
       </ul>
     </div>
   );
 }
 
-function NoteItem({ n, canSend, onSend, onUnmark, onDelete, onView }: { n: MinedNote; canSend: boolean; onSend: () => void; onUnmark: () => void; onDelete: () => void; onView?: () => void }) {
+function NoteItem({ n, canSend, onSend, onUnmark, onDelete, onView, onScan }: { n: MinedNote; canSend: boolean; onSend: () => void; onUnmark: () => void; onDelete: () => void; onView?: () => void; onScan?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!n.image) return;
@@ -143,6 +146,7 @@ function NoteItem({ n, canSend, onSend, onUnmark, onDelete, onView }: { n: Mined
           {canSend && n.status !== 'added' && <button class="button small" onClick={onSend} data-testid="note-send">Send</button>}
           {n.status === 'added' && <button class="button small" onClick={onUnmark} title="Not in Anki any more: mark as not sent" data-testid="note-unmark">↺ Not in Anki</button>}
           {onView && <button class="button small" onClick={onView} title="View in Anki">📖</button>}
+          {onScan && <button class="button small" onClick={onScan} title="Open the saved scan it came from" data-testid="note-scan">Scan</button>}
           <button class="button small danger" onClick={() => confirm('Delete?') && onDelete()} title="Delete">🗑</button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { signal, effect } from '@preact/signals';
 import { loadSettings, saveSettings, type Settings } from './lib/settings';
-import { dictStatus, type DictStatus } from './lib/db';
+import { dictStatus, listScans, type DictStatus, type SavedScan } from './lib/db';
 import type { OcrChar, OcrLine } from './lib/ocr/types';
 
 export type View = 'capture' | 'scan' | 'notes' | 'settings';
@@ -33,6 +33,8 @@ export interface Scan {
   error: string | null;
   timing?: number;
   source: string;
+  /** Identity of the document (photo, PDF or text) this page belongs to: saved scans and mined cards point at it. */
+  ref: string;
 }
 
 export const view = signal<View>('capture');
@@ -48,6 +50,11 @@ export const dictErrors = signal<string[]>([]);
 export const autoLookup = signal(false);
 /** Running as the lookup panel over another app (Android text-selection menu). */
 export const lookupPanel = signal(false);
+/** Scans saved on this device, most recently opened first. */
+export const savedScans = signal<SavedScan[]>([]);
+/** The saved-scans list is open (on the Read tab). */
+export const savedOpen = signal(false);
+export const refreshSavedScans = () => listScans().then((l) => { savedScans.value = l; }, (e) => console.error(e));
 export const toast = signal<{ text: string; kind: 'ok' | 'error' | 'info' } | null>(null);
 export const ocrState = signal<{ state: 'idle' | 'loading' | 'ready' | 'error'; loaded?: number; total?: number; message?: string }>({ state: 'idle' });
 

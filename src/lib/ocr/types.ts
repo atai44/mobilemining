@@ -53,12 +53,17 @@ export interface OcrOptions {
 }
 
 export type WorkerRequest =
-  | { type: 'init'; base: string }
+  /** Helpers work alongside the main worker (finding and reading lines); they skip the orientation model. */
+  | { type: 'init'; base: string; helper?: boolean }
   | { type: 'run'; id: number; det: RGBAImage; src: RGBAImage; opts: OcrOptions }
-  /** Keep `src` in the worker for the detect/rec requests that follow. */
-  | { type: 'image'; id: number; imageId: number; src: RGBAImage }
-  | { type: 'detect'; id: number; imageId: number; det: RGBAImage; opts: OcrOptions }
-  | { type: 'rec'; id: number; imageId: number; geoms: LineGeomMsg[] }
+  /** Finds lines on `det` (the photo scaled down); quads come back in the photo's own pixels. */
+  | { type: 'detect'; id: number; det: RGBAImage; width: number; height: number; opts: OcrOptions }
+  /** The detector's probability map for one band of the scaled-down photo. */
+  | { type: 'detProb'; id: number; det: RGBAImage }
+  /** Lines from a probability map stitched together from bands. */
+  | { type: 'detPost'; id: number; prob: Float32Array; pw: number; ph: number; width: number; height: number; opts: OcrOptions }
+  /** Reads one line from a crop of the photo around it (geometry in the crop's pixels). */
+  | { type: 'rec'; id: number; src: RGBAImage; geom: LineGeomMsg }
   | { type: 'orient'; id: number; crops: RGBAImage[] }
   /** One hand-drawn character. */
   | { type: 'write'; id: number; src: RGBAImage };
@@ -68,8 +73,8 @@ export type WorkerResponse =
   | { type: 'ready'; backend: string }
   | { type: 'error'; id?: number; message: string }
   | { type: 'result'; id: number; lines: OcrLine[]; ms: { det: number; rec: number } }
-  | { type: 'ok'; id: number }
   | { type: 'detected'; id: number; geoms: LineGeomMsg[] }
-  | { type: 'recognized'; id: number; lines: (OcrLine | null)[] }
+  | { type: 'prob'; id: number; data: Float32Array; width: number; height: number }
+  | { type: 'recognized'; id: number; line: OcrLine | null }
   | { type: 'oriented'; id: number; rotate: number; scores: number[] }
   | { type: 'written'; id: number; chars: { c: string; p: number }[] };

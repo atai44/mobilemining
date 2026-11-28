@@ -10,7 +10,8 @@ import { lookupPrefix } from './lib/db';
 import { openPdf, renderPage } from './lib/pdf';
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { checkFurigana, type FuriganaCheck } from './lib/rubyCheck';
-import { dicts } from './store';
+import { dicts, refreshSavedScans, savedScans } from './store';
+import { deleteScan, getScan, putScan, type PageSnap, type SavedScan } from './lib/db';
 
 const MAX_SIDE = 3000;
 
@@ -126,6 +127,96 @@ function rotateCanvas(src: HTMLCanvasElement, ccw: number): HTMLCanvasElement {
   ctx.rotate((-quarter * Math.PI) / 2);
   ctx.drawImage(src, -src.width / 2, -src.height / 2);
   return c;
+}
+
+// --- Pages kept in memory ---------------------------------------------------------------------
+// Reading a page takes seconds; going back to one already read should take none. Kept are the
+// other turns (⟳) of the open photo and the other pages of the open PDF, including the next
+// page, which is read ahead in the background.
+
+interface Stash { page: Page; scan: Scan }
+/** Quarter turns clockwise of the open photo, and its other turns that were read. */
+let turn = 0;
+const turns = new Map<number, Stash>();
+const pdfPages = new Map<number, Stash>();
+const MAX_PDF_PAGES = 4;
+
+const newRef = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const blankScan = (canvas: HTMLCanvasElement | null, url: string | null, source: string, ref = newRef()): Scan => ({
+  canvas, url, lines: [], text: [], meta: [], lineOf: [], ruby: [], geom: [], pending: [], progress: null, sectionsEdited: false,
+  areas: [], busy: false, error: null, source, ref,
+});
+
+function dropStash(st: Stash) {
+  st.page.session?.cancel();
+  if (st.scan.url) URL.revokeObjectURL(st.scan.url);
+}
+function clearTurns() {
+  for (const st of turns.values()) dropStash(st);
+  turns.clear();
+  turn = 0;
+}
+function clearPdfPages() {
+  for (const st of pdfPages.values()) dropStash(st);
+  pdfPages.clear();
+}
+
+/** The page on screen, to keep for later, if it has been read; otherwise it is abandoned. */
+function takeCurrent(): Stash | null {
+  const s = scan.value;
+  if (!s) return null;
+  const read = page.session ? page.session.finished : page.phase === 'done' || page.edited;
+  if (s.canvas && read && !areaJobs.size) {
+    const st = { page, scan: s };
+    page = freshPage(); // the kept page's session must not be cancelled by whatever opens next
+    return st;
+  }
+  page.session?.cancel();
+  if (s.url) URL.revokeObjectURL(s.url);
+  return null;
+}
+
+function restore(st: Stash) {
+  page = st.page;
+  scan.value = st.scan;
+  view.value = 'scan';
+  rebuild();
+}
+
+let prefetching = 0;
+/** Reads page n of the open PDF in the background, so turning to it is instant. */
+async function prefetchPdf(n: number) {
+  const doc = pdf;
+  if (!doc || n > doc.doc.numPages || pdfPages.has(n) || prefetching) return;
+  const o = settings.value.ocr;
+  const stale = () => pdf !== doc || scan.value?.doc?.page === n || pdfPages.has(n);
+  prefetching = n;
+  try {
+    const { canvas, lines, textChars } = await renderPage(doc.doc, n);
+    if (stale()) return;
+    if (textChars < 4 && o.engine !== 'local' && !doc.snaps.has(n)) return; // the cloud engine reads only what is opened
+    const url = await canvasUrl(canvas);
+    if (stale()) { URL.revokeObjectURL(url); return; }
+    const pg = freshPage();
+    checkedOrientation.add(canvas);
+    const snap = doc.snaps.get(n);
+    if (snap) Object.assign(pg, pageFromSnap(snap));
+    else if (textChars >= 4) { pg.extra = lines; pg.phase = 'done'; }
+    else { pg.phase = 'read'; pg.session = new OcrSession(canvas, { ...o }, () => scheduleRebuild()); }
+    pdfPages.set(n, { page: pg, scan: { ...blankScan(canvas, url, `${doc.name} p.${n}`, doc.ref), doc: { page: n, pages: doc.doc.numPages } } });
+    trimPdfPages();
+  } catch (e) {
+    console.warn('read ahead', e);
+  } finally {
+    prefetching = 0;
+  }
+}
+function trimPdfPages() {
+  while (pdfPages.size > MAX_PDF_PAGES) {
+    const [k, st] = pdfPages.entries().next().value!;
+    dropStash(st);
+    pdfPages.delete(k);
+  }
 }
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
@@ -253,24 +344,28 @@ export function rebuild() {
     error: page.error,
   });
   if (phase === 'done' && !lines.length && !s.busy) showToast('No text found', 'info');
+  if (phase === 'done' && s.doc) void prefetchPdf(s.doc.page + 1);
 }
 
 // --- PDFs ---------------------------------------------------------------------------------
 
 const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
-let pdf: { doc: PDFDocumentProxy; name: string } | null = null;
+/** The open PDF: its file (for saving), and readings of its pages from a saved scan. */
+let pdf: { doc: PDFDocumentProxy; name: string; ref: string; file: Blob; snaps: Map<number, PageSnap> } | null = null;
 
-export async function openPdfFile(file: Blob, name = 'PDF') {
+export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: string; snaps: Map<number, PageSnap>; page: number }) {
   page.session?.cancel();
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
+  clearTurns();
+  clearPdfPages();
   scan.value = null;
   opening.value = name;
   view.value = 'scan';
   try {
     const doc = await openPdf(await file.arrayBuffer(), BASE);
     void pdf?.doc.cleanup();
-    pdf = { doc, name };
-    await showPdfPage(1);
+    pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map() };
+    await showPdfPage(saved?.page ?? 1);
   } catch (e) {
     view.value = 'capture';
     throw e;
@@ -284,18 +379,33 @@ export async function showPdfPage(n: number) {
   if (!pdf) return;
   const pages = pdf.doc.numPages;
   const num = Math.min(Math.max(1, n), pages);
+  // The page being left is kept (once read), so coming back to it is instant.
+  const cur = scan.value?.doc?.page;
+  if (cur === num) return;
+  const left = takeCurrent();
+  if (left && cur) pdfPages.set(cur, left);
+  else if (left) dropStash(left);
+  clearTurns();
+  // Pages still being read ahead give way to the one asked for.
+  for (const [k, st] of [...pdfPages]) if (k !== num && st.page.session && !st.page.session.finished) { dropStash(st); pdfPages.delete(k); }
+  const kept = pdfPages.get(num);
+  if (kept) {
+    pdfPages.delete(num);
+    restore(kept);
+    return;
+  }
   const { canvas, lines, textChars } = await renderPage(pdf.doc, num);
   const url = await canvasUrl(canvas);
-  if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   page.session?.cancel();
   page = freshPage();
   checkedOrientation.add(canvas); // PDF pages come the right way up
-  scan.value = {
-    canvas, url, lines: [], text: [], meta: [], lineOf: [], ruby: [], geom: [], pending: [], progress: null, sectionsEdited: false,
-    areas: [], busy: false, error: null, source: `${pdf.name} p.${num}`, doc: { page: num, pages },
-  };
+  scan.value = { ...blankScan(canvas, url, `${pdf.name} p.${num}`, pdf.ref), doc: { page: num, pages } };
   view.value = 'scan';
-  if (textChars >= 4) {
+  trimPdfPages();
+  const snap = pdf.snaps.get(num);
+  if (snap) {
+    applySnap(snap);
+  } else if (textChars >= 4) {
     page.extra = lines;
     page.phase = 'done';
     rebuild();
@@ -304,12 +414,14 @@ export async function showPdfPage(n: number) {
   }
 }
 
-export async function openImage(blob: Blob, source = '') {
+export async function openImage(blob: Blob, source = '', saved?: { ref: string; snap?: PageSnap }) {
   void pdf?.doc.cleanup();
   pdf = null;
   // Go to the Read tab at once: decoding a camera photo takes a moment on a phone.
   page.session?.cancel();
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
+  clearTurns();
+  clearPdfPages();
   scan.value = null;
   opening.value = source || 'photo';
   view.value = 'scan';
@@ -317,8 +429,9 @@ export async function openImage(blob: Blob, source = '') {
     const canvas = await toCanvas(blob);
     // The photo itself is shown (no re-encoding); the canvas is what gets read.
     const url = URL.createObjectURL(blob);
-    scan.value = { canvas, url, lines: [], text: [], meta: [], lineOf: [], ruby: [], geom: [], pending: [], progress: null, sectionsEdited: false, areas: [], busy: false, error: null, source };
-    startAnalysis();
+    scan.value = blankScan(canvas, url, source, saved?.ref);
+    if (saved?.snap) { checkedOrientation.add(canvas); page = freshPage(); applySnap(saved.snap); }
+    else startAnalysis();
   } catch (e) {
     view.value = 'capture';
     throw e;
@@ -327,12 +440,22 @@ export async function openImage(blob: Blob, source = '') {
   }
 }
 
-export function openText(text: string, source = '') {
+/** Text as a page of its own, apart from the open scan (what the search box looks up in). */
+export function textDoc(text: string): Scan {
+  const cps = Array.from(text.normalize('NFC'));
+  return { ...blankScan(null, null, '', 'search'), text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), geom: cps.map(() => null) };
+}
+
+export function openText(text: string, source = '', ref?: string) {
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   page.session?.cancel();
+  clearTurns();
+  clearPdfPages();
+  void pdf?.doc.cleanup();
+  pdf = null;
   page = freshPage();
   const cps = Array.from(text.normalize('NFC'));
-  scan.value = { canvas: null, url: null, lines: [], text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), ruby: [], geom: cps.map(() => null), pending: [], progress: null, sectionsEdited: false, areas: [], busy: false, error: null, source };
+  scan.value = { ...blankScan(null, null, source, ref), text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), geom: cps.map(() => null) };
   autoLookup.value = true;
   view.value = 'scan';
 }
@@ -713,13 +836,119 @@ export function readArea(id: string): Promise<void> {
 /** Reads a section box again. */
 export const rereadArea = readArea;
 
+// --- Saved scans ------------------------------------------------------------------------------
+
+/** A page as it stands: what was read (with corrections), minus what the user removed. */
+function snapOf(pg: Page, s: Scan): PageSnap {
+  const fromSession = pg.session ? pg.session.lines.filter((l) => l.result && !pg.replaced.has(l.key)).map((l) => l.result!) : [];
+  return {
+    lines: [...fromSession, ...pg.extra].filter((l) => !pg.deleted.has(l.key!)),
+    sections: pg.sections,
+    areas: pg.areas,
+    areaReads: [...pg.areaReads].map(([k, v]) => [k, [...v]]),
+    text: pg.edited ? s.text : undefined,
+  };
+}
+
+function pageFromSnap(snap: PageSnap): Partial<Page> {
+  return {
+    extra: snap.lines as OcrLine[], sections: snap.sections, areas: snap.areas as Area[],
+    areaReads: new Map(snap.areaReads.map(([k, v]) => [k, new Set(v)])),
+    seq: 100000, // new boxes and re-reads get keys clear of the saved ones
+    phase: 'done',
+  };
+}
+
+/** Shows a saved reading on the page that was just opened. */
+function applySnap(snap: PageSnap) {
+  Object.assign(page, pageFromSnap(snap));
+  rebuild();
+  if (snap.text && scan.value) {
+    page.edited = true;
+    const cps = snap.text;
+    scan.value = { ...scan.value, text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), geom: cps.map(() => null), ruby: [], pending: [] };
+  }
+}
+
+const read = (pg: Page) => (pg.session ? pg.session.finished : pg.phase === 'done' || pg.edited);
+
+/**
+ * Saves the open scan on this device (again under the same entry if it was saved before): the
+ * photo as it is turned now, or the whole PDF, with everything read so far.
+ */
+export async function saveCurrentScan(): Promise<SavedScan> {
+  const s = scan.value;
+  if (!s) throw new Error('Nothing to save');
+  const old = savedScans.value.find((x) => x.id === s.ref);
+  const base = { id: s.ref, created: old?.created ?? Date.now(), opened: Date.now() };
+  const json = (v: unknown) => new Blob([JSON.stringify(v)]).size;
+  let rec: SavedScan, file: Blob | undefined;
+  if (!s.canvas) {
+    const text = s.text.join('');
+    rec = { ...base, name: s.source || text.slice(0, 24), kind: 'text', size: new Blob([text]).size, page: 1, pageCount: 1, pages: {}, text };
+  } else {
+    const thumb = (() => {
+      const k = 160 / Math.max(s.canvas.width, s.canvas.height);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(s.canvas.width * k)); c.height = Math.max(1, Math.round(s.canvas.height * k));
+      c.getContext('2d')!.drawImage(s.canvas, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.7);
+    })();
+    if (pdf && s.doc) {
+      const pages: Record<number, PageSnap> = { ...Object.fromEntries(pdf.snaps) };
+      for (const [n, st] of pdfPages) if (read(st.page)) pages[n] = snapOf(st.page, st.scan);
+      if (read(page)) pages[s.doc.page] = snapOf(page, s);
+      file = pdf.file;
+      rec = { ...base, name: pdf.name, kind: 'pdf', size: file.size + json(pages), thumb, page: s.doc.page, pageCount: s.doc.pages, pages };
+      pdf.snaps = new Map(Object.entries(pages).map(([k, v]) => [Number(k), v]));
+    } else {
+      const pages: Record<number, PageSnap> = read(page) ? { 1: snapOf(page, s) } : {};
+      file = await new Promise<Blob>((res, rej) => s.canvas!.toBlob((b) => (b ? res(b) : rej(new Error('Could not encode the photo'))), 'image/jpeg', 0.9));
+      rec = { ...base, name: s.source || new Date().toLocaleString(), kind: 'image', size: file.size + json(pages), thumb, page: 1, pageCount: 1, pages };
+    }
+  }
+  await putScan(rec, file);
+  await refreshSavedScans();
+  return rec;
+}
+
+/** Opens a saved scan (at `pageNo` of a PDF when given), without reading it again. */
+export async function openSavedScan(id: string, pageNo?: number) {
+  const got = await getScan(id);
+  if (!got) throw new Error('This scan is no longer saved');
+  const { scan: rec, file } = got;
+  await putScan({ ...rec, opened: Date.now() });
+  void refreshSavedScans();
+  if (rec.kind === 'text') { openText(rec.text ?? '', rec.name, rec.id); autoLookup.value = false; return; }
+  if (!file) throw new Error('The saved file is missing');
+  if (rec.kind === 'pdf') {
+    await openPdfFile(file, rec.name, { ref: rec.id, snaps: new Map(Object.entries(rec.pages).map(([k, v]) => [Number(k), v])), page: pageNo ?? rec.page });
+  } else {
+    await openImage(file, rec.name, { ref: rec.id, snap: rec.pages[1] });
+  }
+}
+
+export async function removeSavedScan(id: string) {
+  await deleteScan(id);
+  await refreshSavedScans();
+}
+
 export async function rotateScan() {
   const s = scan.value;
   if (!s?.canvas) return;
+  // Each turn that was read is kept: turning back to it doesn't read it again.
+  const left = takeCurrent();
+  if (left) turns.set(turn, left);
+  turn = (turn + 1) % 4;
+  const kept = turns.get(turn);
+  if (kept) {
+    turns.delete(turn);
+    restore(kept);
+    return;
+  }
   const c = rotateCanvas(s.canvas, 270); // 90° clockwise
   checkedOrientation.add(c);
-  if (s.url) URL.revokeObjectURL(s.url);
-  scan.value = { ...s, canvas: c, url: await canvasUrl(c), lines: [], text: [], meta: [], lineOf: [], ruby: [], geom: [], pending: [] };
+  scan.value = { ...blankScan(c, await canvasUrl(c), s.source, s.ref), doc: s.doc };
   startAnalysis();
 }
 

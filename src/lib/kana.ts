@@ -173,3 +173,49 @@ export function kanaVariants(c: string): string[] {
   for (const g of LOOKALIKES) if (g.includes(c) || g.includes(plain)) for (const x of g) add(x);
   return out;
 }
+
+// --- Romaji typed into the search box ----------------------------------------------------------
+
+const ROMAJI: Record<string, string> = (() => {
+  const t: Record<string, string> = {
+    a: 'あ', i: 'い', u: 'う', e: 'え', o: 'お', n: 'ん', vu: 'ゔ', '-': 'ー',
+    shi: 'し', chi: 'ち', tsu: 'つ', fu: 'ふ', ji: 'じ', di: 'ぢ', du: 'づ', dzu: 'づ', wo: 'を', wa: 'わ',
+    sha: 'しゃ', shu: 'しゅ', she: 'しぇ', sho: 'しょ', cha: 'ちゃ', chu: 'ちゅ', che: 'ちぇ', cho: 'ちょ',
+    ja: 'じゃ', ju: 'じゅ', je: 'じぇ', jo: 'じょ', fa: 'ふぁ', fi: 'ふぃ', fe: 'ふぇ', fo: 'ふぉ',
+    ti: 'てぃ', thi: 'てぃ', dhi: 'でぃ', tu: 'つ', si: 'し', zi: 'じ', hu: 'ふ', xtu: 'っ', ltu: 'っ',
+  };
+  const rows: [string, string][] = [
+    ['k', 'かきくけこ'], ['g', 'がぎぐげご'], ['s', 'さしすせそ'], ['z', 'ざじずぜぞ'], ['t', 'たちつてと'], ['d', 'だぢづでど'],
+    ['n', 'なにぬねの'], ['h', 'はひふへほ'], ['b', 'ばびぶべぼ'], ['p', 'ぱぴぷぺぽ'], ['m', 'まみむめも'], ['r', 'らりるれろ'],
+  ];
+  for (const [c, kana] of rows) 'aiueo'.split('').forEach((v, i) => { t[c + v] ??= kana[i]; });
+  Object.assign(t, { ya: 'や', yu: 'ゆ', yo: 'よ' });
+  // きゃ きゅ きょ …
+  for (const [c, kana] of rows) for (const [v, y] of [['a', 'ゃ'], ['u', 'ゅ'], ['o', 'ょ']]) t[`${c}y${v}`] ??= kana[1] + y;
+  for (const [v, y] of [['a', 'ゃ'], ['u', 'ゅ'], ['o', 'ょ']]) { t[`jy${v}`] = 'じ' + y; t[`sy${v}`] = 'し' + y; t[`ty${v}`] = 'ち' + y; t[`zy${v}`] = 'じ' + y; }
+  return t;
+})();
+
+/**
+ * Romaji as hiragana (Hepburn or kunrei: "shashin", "syasin", "gakkou", "kon'ya"), or null when
+ * the text isn't all romaji.
+ */
+export function romajiToHiragana(input: string): string | null {
+  const s = input.trim().toLowerCase();
+  if (!s || !/^[a-z'\- ]+$/.test(s)) return null;
+  let out = '';
+  for (let i = 0; i < s.length; ) {
+    const c = s[i];
+    if (c === ' ' || c === "'") { i++; continue; }
+    // っ: a doubled consonant (tch for cch)
+    if (/[bcdfghjkmpqrstvwyz]/.test(c) && (s[i + 1] === c || (c === 't' && s[i + 1] === 'c'))) { out += 'っ'; i++; continue; }
+    // ん before a consonant, at the end, or written nn / n'
+    if (c === 'n' && (i + 1 >= s.length || !/[aiueoy]/.test(s[i + 1]))) { out += 'ん'; i += s[i + 1] === 'n' && !/[aiueoy]/.test(s[i + 2] ?? '') ? 2 : 1; continue; }
+    let hit = '';
+    for (const len of [3, 2, 1]) { const k = s.slice(i, i + len); if (ROMAJI[k]) { hit = k; break; } }
+    if (!hit) return null;
+    out += ROMAJI[hit];
+    i += hit.length;
+  }
+  return out;
+}

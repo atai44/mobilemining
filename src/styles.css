@@ -435,8 +435,9 @@ input, textarea { padding: 6px 8px; }
 
 .toolbar { background: var(--surface-2); padding: 4px 6px; gap: 4px; }
 /* Tall enough to hit, narrow enough that the whole row fits a phone */
-.toolbar .button.small { padding: 5px 7px; }
-.toolbar select { padding: 4px 4px; }
+.toolbar { gap: 3px; }
+.toolbar .button.small { padding: 5px 6px; }
+.toolbar select { padding: 4px 2px; }
 .segmented { border-radius: 2px; }
 .segmented button { font-weight: normal; padding: 6px 12px; min-height: 38px; background: var(--surface-2); color: var(--accent); }
 .segmented button.active { background: var(--surface); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -466,3 +467,29 @@ progress { height: 6px; }
 .scan.dict-only .scan-main, .scan.dict-only .panel-grip { display: none; }
 .scan.dict-only .dict-panel { flex: 1; border-top: 0; }
 .lookup-panel:has(.dict-only) .lookup-bar { display: none; }
+
+/* Saved scans */
+.saved .button.primary { width: 100%; margin: 4px 0 10px; }
+.saved-list { list-style: none; margin: 0; padding: 0; }
+.saved-list li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.saved-list li.current .saved-name { font-weight: bold; }
+.saved-thumb { width: 64px; height: 64px; flex: none; object-fit: cover; border: 1px solid var(--border); background: var(--surface-2); }
+.saved-thumb.text { display: flex; align-items: center; justify-content: center; font-size: 0.8rem; overflow: hidden; padding: 2px; }
+.saved-body { flex: 1; min-width: 0; }
+.saved-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-body .row { margin-top: 6px; gap: 6px; }
+
+/* Dictionary panel folded down to its title bar */
+.dict-panel.collapsed { flex: 0 0 auto; }
+.dict-panel.collapsed .panel-grip, .dict-panel.collapsed .popup > :not(.popup-nav) { display: none; }
+.popup-nav { gap: 6px; }
+
+/* Start screen: search first, then the two ways to bring a page in */
+.search-row { display: flex; gap: 6px; margin: 0 0 10px; }
+.search-row input { font-family: inherit; flex: 1; min-width: 0; height: 46px; font-size: 1.1rem; padding: 6px 10px; border: 1px solid var(--border); background: var(--surface); }
+.icon-button.paste { width: 46px; height: 46px; color: var(--accent); filter: none; }
+.search-results { border: 1px solid var(--border); background: var(--surface); margin: 0 0 10px; max-height: 55vh; overflow-y: auto; }
+.search-results .popup.docked { overflow: visible; }
+.capture-buttons { grid-template-columns: 1fr 1fr; }
+.capture-buttons .big-button { justify-content: center; min-height: 76px; border-bottom: 0; color: var(--accent); background: transparent; }
+.capture-buttons .big-button + .big-button { border-left: 1px solid var(--border); }

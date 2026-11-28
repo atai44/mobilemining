@@ -135,3 +135,23 @@ describe('kanaVariants', () => {
     for (const c of 'つっはバー') expect(kanaVariants(c)).not.toContain(c);
   });
 });
+
+describe('romajiToHiragana', () => {
+  it('reads Hepburn and kunrei, doubled consonants and n', async () => {
+    const { romajiToHiragana: r } = await import('../../src/lib/kana');
+    expect(r('taberu')).toBe('たべる');
+    expect(r('shashin')).toBe('しゃしん');
+    expect(r('syasin')).toBe('しゃしん');
+    expect(r('gakkou')).toBe('がっこう');
+    expect(r('matcha')).toBe('まっちゃ');
+    expect(r("kon'ya")).toBe('こんや');
+    expect(r('konnichiha')).toBe('こんにちは');
+    expect(r('onna')).toBe('おんな');
+    expect(r('shinbun')).toBe('しんぶん');
+    expect(r('ryokou')).toBe('りょこう');
+    expect(r('tsuzuku')).toBe('つづく'.replace('づ', 'ず'));
+    expect(r('hello!')).toBeNull();
+    expect(r('日本')).toBeNull();
+    expect(r('xq')).toBeNull();
+  });
+});

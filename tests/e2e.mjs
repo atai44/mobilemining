@@ -846,12 +846,22 @@ await shot('09-mined');
   await page.waitForSelector('[data-testid=popup] .entry', { timeout: 15_000 }).catch(() => {});
   const head = await page.$eval('[data-testid=popup] .entry .headword', (e) => e.textContent).catch(() => '');
   check(head.startsWith('昨日') && (await readerText()).includes('図書館'), `clipboard text opens with its first word looked up (${head})`);
-  // With nothing on the clipboard, the box to type in is shown instead
+  // With nothing on the clipboard, the search box is ready to type in
   await tab('Capture');
   await page.evaluate(() => navigator.clipboard.writeText(''));
   await page.click('[data-testid=text-button]');
-  check(!!(await page.waitForSelector('.paste-area', { timeout: 5000 }).catch(() => null)), 'with an empty clipboard, Paste text shows the text box');
+  check(await page.evaluate(() => document.activeElement?.dataset.testid === 'search-input'), 'with an empty clipboard, the search box takes the cursor');
+  // A single word on the clipboard is looked up in place; romaji is read as kana
+  await page.evaluate(() => navigator.clipboard.writeText('図書館'));
   await page.click('[data-testid=text-button]');
+  await page.waitForSelector('[data-testid=search-results] .entry', { timeout: 10_000 }).catch(() => {});
+  const one = await page.$eval('[data-testid=search-results] .entry .headword', (e) => e.textContent).catch(() => '');
+  check(one.startsWith('図書館') && !!(await page.$('[data-testid=camera-button]')), `a single word from the clipboard is looked up on the start screen (${one})`);
+  await page.fill('[data-testid=search-input]', 'toshokan');
+  await page.waitForFunction(() => document.querySelector('[data-testid=search-results] .popup-nav')?.textContent.includes('としょかん'), null, { timeout: 10_000 }).catch(() => {});
+  const romaji = await page.$eval('[data-testid=search-results]', (e) => e.innerText).catch(() => '');
+  check(romaji.includes('図書館') && romaji.includes('library'), `romaji typed in the search box finds the word (${romaji.replace(/\s+/g, ' ').slice(0, 60)})`);
+  await page.fill('[data-testid=search-input]', '');
 }
 
 // 16. Handwriting: draw the character when it isn't among the OCR's candidates
@@ -894,6 +904,58 @@ await shot('09-mined');
   await toText();
   const typed = await readerText();
   check(swapped.includes('読まなかつた') && typed.includes('読まなかった'), `picked from the row, then typed back in (${swapped.split('\n').pop()} → ${typed.split('\n').pop()})`);
+}
+
+// 18. The dictionary panel folds away; a turn of the photo that was read is kept; scans can be saved
+{
+  await ocr('horizontal.png');
+  await tapChar('猫');
+  const full = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
+  await page.click('[data-testid=toggle-panel]');
+  const folded = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
+  await tapChar('本');
+  const again = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
+  check(folded < 80 && full > 150 && again > 150, `the dictionary panel folds to its title bar and the next lookup opens it (${Math.round(full)} → ${Math.round(folded)} → ${Math.round(again)}px)`);
+  await page.click('[data-testid=close-panel]');
+
+  // Turn the photo four times: the fourth turn is the first one again, shown without reading
+  const upright = await readerText();
+  await toImage();
+  for (let i = 0; i < 3; i++) {
+    await page.click('[title="Rotate 90°"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ocr-progress]'), null, { timeout: 120_000 });
+    await page.waitForTimeout(300);
+  }
+  const t = Date.now();
+  await page.click('[title="Rotate 90°"]');
+  await page.waitForSelector('[data-testid=image-reader] .ch');
+  const ms = Date.now() - t;
+  await toText();
+  check((await readerText()) === upright && ms < 1500, `turning back to a turn already read shows it at once (${ms} ms)`);
+
+  // Save, open something else, open the saved scan from the list: same text, no reading
+  await toImage();
+  await page.click('[data-testid=saved-button]');
+  await page.click('[data-testid=save-scan]');
+  await page.waitForSelector('[data-testid=saved-open]');
+  const total = await page.$eval('[data-testid=saved-total]', (e) => e.textContent);
+  await page.keyboard.press('Escape');
+  await ocr('vertical2.png');
+  await tab('Capture');
+  await page.click('[data-testid=saved-link]');
+  const t2 = Date.now();
+  await page.click('[data-testid=saved-open]');
+  await page.waitForSelector('[data-testid=image-reader] .ch', { timeout: 20_000 });
+  const openMs = Date.now() - t2;
+  const noRead = !(await page.$('[data-testid=ocr-progress]'));
+  await toText();
+  check((await readerText()) === upright && noRead, `a saved scan opens with its text, without being read again (${total}; ${openMs} ms)`);
+  await toImage();
+  page.once('dialog', (d) => d.accept());
+  await page.click('[data-testid=saved-button]');
+  await page.click('[data-testid=saved-delete]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=saved-open]'), null, { timeout: 5000 }).catch(() => {});
+  check(!(await page.$('[data-testid=saved-open]')), 'a saved scan can be deleted');
 }
 
 await browser.close();

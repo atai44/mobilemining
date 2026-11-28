@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { TermResult } from '../lib/lookup';
 import { fillTemplate, findDuplicates, usesApi, viewNote } from '../lib/anki';
 import type { ImageMode } from '../lib/settings';
-import { scan, settings, showToast } from '../store';
+import { scan, settings, showToast, type Scan } from '../store';
 import { defaultImage, markerValues, mineTerm, miningContext } from '../mining';
 
 export interface MineRequest {
@@ -10,8 +10,8 @@ export interface MineRequest {
   index: number;
 }
 
-export function MineSheet({ req, onClose }: { req: MineRequest; onClose: () => void }) {
-  const s = scan.value!;
+export function MineSheet({ req, onClose, doc }: { req: MineRequest; onClose: () => void; doc?: Scan }) {
+  const s = doc ?? scan.value!;
   const st = settings.value;
   const initial = useMemo(() => miningContext(s, req.index, st.display.hardLineBreaks), []);
   const [sentence, setSentence] = useState(initial.sentence);
@@ -54,7 +54,7 @@ export function MineSheet({ req, onClose }: { req: MineRequest; onClose: () => v
     if (!values) return;
     setBusy(true);
     try {
-      const out = await mineTerm(r, values, image, force);
+      const out = await mineTerm(r, values, image, force, s);
       if (out.error) showToast(`Anki: ${out.error}`, 'error');
       else if (out.sent) showToast(`${out.sent.action === 'updated' ? 'Updated' : 'Added'} 「${r.expression}」${out.sent.warning ? ` · ${out.sent.warning}` : ''}`, out.sent.warning ? 'info' : 'ok');
       else if (method === 'local') showToast(`Saved 「${r.expression}」`, 'ok');

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -13,6 +13,7 @@ import { lookupAt as dictLookup } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
+import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
 
@@ -29,6 +30,8 @@ export function ScanView() {
   // The popup is tied to a (line, character) position so it survives lines being read in the background.
   const [popup, setPopup] = useState<{ pos: { key: string; ci: number } | null; index: number; results: TermResult[]; anchor: DOMRect } | null>(null);
   const [mine, setMine] = useState<MineRequest | null>(null);
+  // The dictionary panel folded down to its title bar, to see the page; the next lookup opens it.
+  const [collapsed, setCollapsed] = useState(false);
   const [panelSize, setPanelSize] = useState(loadPanelSize); // fraction of the reader's height (or width on wide screens)
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -57,9 +60,9 @@ export function ScanView() {
       );
     }
     return (
-      <div class="page center">
-        <p>No page yet.</p>
-        <button class="button primary" onClick={() => (view.value = 'capture')}>Capture</button>
+      <div class="page">
+        <p class="center"><button class="button primary" onClick={() => (view.value = 'capture')}>Capture</button></p>
+        <SavedScans inline />
       </div>
     );
   }
@@ -75,6 +78,7 @@ export function ScanView() {
       const pos = locate(cur, index);
       const results = await dictLookup(cur.text, index);
       setPopup({ pos, index, results, anchor });
+      setCollapsed(false);
     } catch (e) {
       showToast(String((e as Error).message ?? e), 'error');
     }
@@ -122,7 +126,7 @@ export function ScanView() {
         )}
       </div>
       {livePopup && (
-        <div class="dict-panel" data-testid="dict-panel">
+        <div class={`dict-panel${collapsed && !dictOnly ? ' collapsed' : ''}`} data-testid="dict-panel">
           <div class="panel-grip" onPointerDown={startResize} aria-label="Resize" />
           <Popup
             docked
@@ -130,6 +134,8 @@ export function ScanView() {
             index={popupIndex}
             results={livePopup.results}
             anchor={livePopup.anchor}
+            collapsed={collapsed && !dictOnly}
+            onToggle={dictOnly ? undefined : () => setCollapsed(!collapsed)}
             onClose={() => (dictOnly ? closeLookupPanel() : setPopup(null))}
             onRelookup={() => {
               const el = rootRef.current?.querySelector(`[data-i="${popupIndex}"]`);
@@ -140,6 +146,7 @@ export function ScanView() {
         </div>
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
+      {savedOpen.value && !lookupPanel.value && <SavedScans />}
     </div>
   );
 }
@@ -396,6 +403,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
           § Sections
         </button>
         <button class="button small" onClick={() => rotateScan()} title="Rotate 90°">⟳</button>
+        <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
         <select class="small" value={orientation} onChange={(e) => setOrientation((e.target as HTMLSelectElement).value as Orientation)} title="Text direction">
           <option value="auto">Auto</option>
           <option value="horizontal">横</option>
@@ -802,6 +810,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         </button>
         <button class="button small" onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit">✎</button>
         <button class="button small" onClick={copy} disabled={empty} title="Copy">⧉</button>
+        <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
         <span class="spacer" />
         {s.timing !== undefined && <span class="muted small">{(s.timing / 1000).toFixed(1)}s</span>}
       </div>

@@ -483,9 +483,20 @@ function overlap1d(a: number, al: number, b: number, bl: number): number {
 
 /** Step 1: find text lines (fast, whole image). Quads are in `src` pixel space. */
 export async function detectLines(det: RGBAImage, srcW: number, srcH: number, opts: OcrOptions, runDet: RunModel): Promise<LineGeom[]> {
+  const prob = await detectProb(det, runDet);
+  return linesFromProb(prob.data, prob.width, prob.height, srcW, srcH, opts);
+}
+
+/** The detector's text-probability map for an image (or for one band of it). */
+export async function detectProb(det: RGBAImage, runDet: RunModel): Promise<{ data: Float32Array; width: number; height: number }> {
   const probT = await runDet(detTensor(det));
   const [, , ph, pw] = probT.dims;
-  const comps = findComponents(probT.data, pw, ph, 0.2, opts.boxThresh, opts.unclipRatio);
+  return { data: probT.data, width: pw, height: ph };
+}
+
+/** Lines from a (possibly stitched) probability map. */
+export function linesFromProb(prob: Float32Array, pw: number, ph: number, srcW: number, srcH: number, opts: OcrOptions): LineGeom[] {
+  const comps = findComponents(prob, pw, ph, 0.2, opts.boxThresh, opts.unclipRatio);
   return componentsToLines(comps, pw, ph, srcW, srcH, opts.orientation);
 }
 

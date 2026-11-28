@@ -14,7 +14,6 @@ export interface SessionLine {
   result: OcrLine | null;
 }
 
-let nextImageId = 1;
 const roundTo32 = (v: number) => Math.max(32, Math.round(v / 32) * 32);
 
 export function pointInQuad(p: Point, q: Point[]): boolean {
@@ -30,7 +29,6 @@ const thickness = (q: Point[]) => Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y);
 const length = (q: Point[]) => Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y);
 
 export class OcrSession {
-  readonly imageId = nextImageId++;
   lines: SessionLine[] = [];
   detected = false;
   cancelled = false;
@@ -39,7 +37,11 @@ export class OcrSession {
   private order: number[] = [];
   private urgent: number[] = [];
   private waiters: { want: Set<number>; resolve: () => void }[] = [];
-  private wake: (() => void) | null = null;
+  private wakers: (() => void)[] = [];
+  /** Bumped whenever the lines are replaced: readings of older lines are dropped. */
+  private gen = 0;
+  /** The orientation check is still running (the page may yet be turned). */
+  private settling = false;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -49,38 +51,56 @@ export class OcrSession {
     private rotatePage?: (ccw: number) => Promise<HTMLCanvasElement | null>,
   ) {
     this.ready = this.detect();
-    this.ready.then(() => this.loop()).catch((e) => { this.error = String(e?.message ?? e); this.onUpdate(this); });
+    // Several lines are read at once when the device has workers to spare.
+    this.ready.then(() => Promise.all(Array.from({ length: localEngine.concurrency }, () => this.loop()))).catch((e) => { this.error = String(e?.message ?? e); this.onUpdate(this); });
   }
 
   get done(): number { return this.lines.filter((l) => l.status === 'done').length; }
-  get finished(): boolean { return this.detected && this.lines.every((l) => l.status === 'done'); }
+  get finished(): boolean { return this.detected && !this.settling && this.lines.every((l) => l.status === 'done'); }
 
   private async findLines(): Promise<LineGeomMsg[]> {
     const { width: W, height: H } = this.canvas;
     const full = { x: 0, y: 0, w: W, h: H };
-    await localEngine.setImage(this.imageId, rasterize(this.canvas, full, W, H));
     const s = Math.min(this.opts.detMaxSide / Math.max(W, H), 2);
-    return localEngine.detect(this.imageId, rasterize(this.canvas, full, roundTo32(W * s), roundTo32(H * s)), this.opts);
+    return localEngine.detect(rasterize(this.canvas, full, roundTo32(W * s), roundTo32(H * s)), W, H, this.opts);
   }
 
   private async detect() {
-    let geoms = await this.findLines();
+    const geoms = await this.findLines();
     if (this.cancelled) return;
-    // Is the page sideways / upside down? Judge from crops around the biggest text lines.
+    this.setLines(geoms);
+    // Is the page sideways / upside down? Judged from crops around the biggest text lines, while
+    // reading already starts: most photos are upright, and those shouldn't wait for the check.
     if (this.rotatePage && geoms.length) {
-      const big = [...geoms].sort((a, b) => length(b.quad) * thickness(b.quad) - length(a.quad) * thickness(a.quad)).slice(0, 6);
-      const { rotate, scores } = await localEngine.orientation(this.canvas, big.map((g) => g.quad));
-      const sorted = [...scores].sort((a, b) => b - a);
-      if (rotate && sorted[0] > 0.45 && sorted[0] - sorted[1] > 0.15) {
-        const turned = await this.rotatePage(rotate);
-        if (this.cancelled) return;
-        if (turned) {
-          this.canvas = turned;
-          geoms = await this.findLines();
-          if (this.cancelled) return;
-        }
-      }
+      this.settling = true;
+      void this.checkOrientation(geoms).catch((e) => console.warn('orientation', e)).finally(() => { this.settling = false; if (!this.cancelled) this.onUpdate(this); });
     }
+  }
+
+  private async checkOrientation(geoms: LineGeomMsg[]) {
+    const big = [...geoms].sort((a, b) => length(b.quad) * thickness(b.quad) - length(a.quad) * thickness(a.quad)).slice(0, 6);
+    const { rotate, scores } = await localEngine.orientation(this.canvas, big.map((g) => g.quad));
+    const sorted = [...scores].sort((a, b) => b - a);
+    if (this.cancelled || !rotate || !(sorted[0] > 0.45 && sorted[0] - sorted[1] > 0.15)) return;
+    const turned = await this.rotatePage!(rotate);
+    if (this.cancelled || !turned) return;
+    // Start over on the turned page: what was read so far is dropped.
+    this.canvas = turned;
+    this.gen++;
+    this.detected = false;
+    this.lines = [];
+    this.urgent = [];
+    for (const w of this.waiters) w.resolve();
+    this.waiters = [];
+    this.onUpdate(this);
+    const again = await this.findLines();
+    if (this.cancelled) return;
+    this.setLines(again);
+    this.wakeAll();
+  }
+
+  private setLines(geoms: LineGeomMsg[]) {
+    this.gen++;
     this.lines = geoms.map((geom, i) => ({ key: `d${i}`, geom, status: 'pending', result: null }));
     // Background order: reading order of the detected lines (furigana-sized lines go with their text).
     const pseudo = this.lines.map((l) => ({
@@ -105,14 +125,14 @@ export class OcrSession {
       const i = this.next();
       if (i < 0) {
         // Idle until a re-read is requested (e.g. after reset)
-        await new Promise<void>((r) => (this.wake = r));
-        this.wake = null;
+        await new Promise<void>((r) => this.wakers.push(r));
         continue;
       }
       const line = this.lines[i];
       line.status = 'busy';
+      const gen = this.gen;
       try {
-        const [res] = await localEngine.rec(this.imageId, [line.geom]);
+        const res = await localEngine.recLine(this.canvas, line.geom);
         line.result = res ? { ...res, key: line.key } : null;
       } catch (e) {
         line.result = null;
@@ -120,6 +140,7 @@ export class OcrSession {
       }
       line.status = 'done';
       if (this.cancelled) return;
+      if (gen !== this.gen) continue; // the page was turned meanwhile
       this.waiters = this.waiters.filter((w) => {
         if ([...w.want].every((k) => this.lines[k].status === 'done')) { w.resolve(); return false; }
         return true;
@@ -128,13 +149,19 @@ export class OcrSession {
     }
   }
 
+  private wakeAll() {
+    const w = this.wakers;
+    this.wakers = [];
+    for (const f of w) f();
+  }
+
   /** Recognize these lines next; resolves when they are all done. */
   async prioritize(indices: number[]): Promise<void> {
     await this.ready;
     const want = new Set(indices.filter((i) => this.lines[i] && this.lines[i].status !== 'done'));
     if (!want.size) return;
     this.urgent.unshift(...want);
-    this.wake?.();
+    this.wakeAll();
     await new Promise<void>((resolve) => this.waiters.push({ want, resolve }));
   }
 
@@ -175,12 +202,12 @@ export class OcrSession {
   /** Read these lines again (after a reset). */
   requeue(keys: Set<string>) {
     for (const l of this.lines) if (keys.has(l.key) && l.status === 'done' && !l.result) l.status = 'pending';
-    this.wake?.();
+    this.wakeAll();
   }
 
   cancel() {
     this.cancelled = true;
-    this.wake?.();
+    this.wakeAll();
     for (const w of this.waiters) w.resolve();
   }
 }

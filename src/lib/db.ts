@@ -16,10 +16,12 @@ export interface MinedNote {
   status: 'pending' | 'added' | 'error';
   error?: string;
   ankiNoteId?: number;
+  /** The scan it was mined from (and the PDF page): opens it again if that scan was saved. */
+  scan?: { ref: string; page?: number };
 }
 
 const DB_NAME = 'mobilemining';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 export function openDb(): Promise<IDBDatabase> {
@@ -54,6 +56,11 @@ export function openDb(): Promise<IDBDatabase> {
         tags.createIndex('dict', 'dict');
         const media = db.createObjectStore('media', { keyPath: ['dict', 'path'] });
         media.createIndex('dict', 'dict');
+      }
+      if (ev.oldVersion < 3) {
+        // Saved scans: a small record each (listed often), and their photo / PDF kept apart
+        db.createObjectStore('scans', { keyPath: 'id' });
+        db.createObjectStore('scanFiles');
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -241,4 +248,61 @@ export async function lookupPrefix(prefix: string, limit = 60): Promise<Entry[]>
   const db = await openDb();
   const index = db.transaction('terms').objectStore('terms').index('keys');
   return (await promisify(index.getAll(IDBKeyRange.bound(prefix, prefix + '￿'), limit))) as Entry[];
+}
+
+// --- Saved scans -----------------------------------------------------------------------------
+
+/** One read page as it was left: its lines (with corrections), sections and boxes. */
+export interface PageSnap {
+  lines: unknown[];
+  sections: string[][] | null;
+  areas: unknown[];
+  areaReads: [string, string[]][];
+  /** Text typed over the reading by hand. */
+  text?: string[];
+}
+
+export interface SavedScan {
+  id: string;
+  name: string;
+  kind: 'image' | 'pdf' | 'text';
+  created: number;
+  opened: number;
+  /** Bytes used (photo or PDF plus the readings). */
+  size: number;
+  thumb?: string;
+  /** Page it was saved on (PDFs). */
+  page: number;
+  pageCount: number;
+  pages: Record<number, PageSnap>;
+  text?: string;
+}
+
+export async function listScans(): Promise<SavedScan[]> {
+  const db = await openDb();
+  const all = (await promisify(db.transaction('scans').objectStore('scans').getAll())) as SavedScan[];
+  return all.sort((a, b) => b.opened - a.opened);
+}
+
+export async function putScan(scan: SavedScan, file?: Blob): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(['scans', 'scanFiles'], 'readwrite');
+  tx.objectStore('scans').put(scan);
+  if (file) tx.objectStore('scanFiles').put(file, scan.id);
+  await txDone(tx);
+}
+
+export async function getScan(id: string): Promise<{ scan: SavedScan; file?: Blob } | null> {
+  const db = await openDb();
+  const tx = db.transaction(['scans', 'scanFiles']);
+  const [scan, file] = await Promise.all([promisify(tx.objectStore('scans').get(id)), promisify(tx.objectStore('scanFiles').get(id))]);
+  return scan ? { scan: scan as SavedScan, file: file as Blob | undefined } : null;
+}
+
+export async function deleteScan(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(['scans', 'scanFiles'], 'readwrite');
+  tx.objectStore('scans').delete(id);
+  tx.objectStore('scanFiles').delete(id);
+  await txDone(tx);
 }

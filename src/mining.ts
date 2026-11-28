@@ -82,9 +82,11 @@ export async function mineTerm(
   values: Record<string, string>,
   image: Blob | null,
   force?: 'new' | 'overwrite',
+  doc: Scan | null = scan.value,
 ): Promise<MineOutcome> {
   const st = settings.value;
-  const note: MinedNote = { created: Date.now(), fields: values, image: image ?? undefined, status: 'pending' };
+  const from = doc;
+  const note: MinedNote = { created: Date.now(), fields: values, image: image ?? undefined, status: 'pending', scan: from ? { ref: from.ref, page: from.doc?.page } : undefined };
   let sent: SendResult | null = null;
   let error: string | null = null;
   if (st.anki.method === 'ankidroid' && !usesApi(st)) {
@@ -126,13 +128,13 @@ export async function mineTerm(
 }
 
 /** One-tap mining from the popup: default sentence, default image. */
-export async function quickMine(result: TermResult, index: number, force?: 'new' | 'overwrite'): Promise<MineOutcome> {
-  const s = scan.value!;
+export async function quickMine(result: TermResult, index: number, force?: 'new' | 'overwrite', doc?: Scan): Promise<MineOutcome> {
+  const s = doc ?? scan.value!;
   const st = settings.value;
   const ctx = miningContext(s, index, st.display.hardLineBreaks);
   const values = await markerValues(result, { ...ctx, source: s.source });
   const image = await defaultImage(s, index, st.anki.image);
-  return mineTerm(result, values, image, force);
+  return mineTerm(result, values, image, force, s);
 }
 
 export async function defaultImage(s: Scan, index: number, mode: ImageMode): Promise<Blob | null> {

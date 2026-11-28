@@ -25,40 +25,123 @@ export function rasterize(source: CanvasImageSource, rect: Rect, outW: number, o
   return { data: img.data, width: outW, height: outH };
 }
 
+function cropRGBA(img: RGBAImage, x: number, y: number, w: number, h: number): RGBAImage {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let r = 0; r < h; r++) data.set(img.data.subarray(((y + r) * img.width + x) * 4, ((y + r) * img.width + x + w) * 4), r * w * 4);
+  return { data, width: w, height: h };
+}
+
 type Pending = { resolve: (m: WorkerResponse) => void; reject: (e: Error) => void };
 
+/** One OCR worker and the requests it is answering. */
+class Lane {
+  readonly worker: Worker;
+  readonly ready: Promise<string>;
+  /** Line reads in progress on this worker. */
+  busy = 0;
+  private pending = new Map<number, Pending>();
+
+  constructor(helper: boolean, onProgress: (p: { file: string; loaded: number; total: number }) => void) {
+    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.ready = new Promise((resolve, reject) => {
+      this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+        const m = ev.data;
+        if (m.type === 'progress') onProgress(m);
+        else if (m.type === 'ready') resolve(m.backend);
+        else if (m.type === 'error' && m.id === undefined) reject(new Error(m.message));
+        else if (m.type === 'error') { this.pending.get(m.id!)?.reject(new Error(m.message)); this.pending.delete(m.id!); }
+        else if ('id' in m) { this.pending.get(m.id)?.resolve(m); this.pending.delete(m.id); }
+      };
+      this.worker.onerror = (e) => reject(new Error(e.message || 'OCR worker failed to start'));
+    });
+    this.worker.postMessage({ type: 'init', base: BASE, helper } satisfies WorkerRequest);
+  }
+
+  request<T extends WorkerResponse>(msg: WorkerRequest & { id: number }, transfer: Transferable[] = []): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(msg.id, { resolve: resolve as (m: WorkerResponse) => void, reject });
+      this.worker.postMessage(msg, transfer);
+    });
+  }
+}
+
+/**
+ * How many extra workers find and read lines alongside the main one. Each holds its own copy
+ * of the models (tens of MB), so it depends on the device's cores and memory.
+ */
+function helperCount(): number {
+  if (globalThis.crossOriginIsolated) return 0; // the main worker is already multi-threaded
+  const cores = navigator.hardwareConcurrency || 2;
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+  const byCores = cores >= 8 ? 2 : cores >= 4 ? 1 : 0;
+  const byMem = mem <= 2 ? 0 : mem <= 4 ? 1 : 2;
+  return Math.min(byCores, byMem);
+}
+
 class LocalEngine {
-  private worker: Worker | null = null;
+  private main: Lane | null = null;
   private ready: Promise<string> | null = null;
   private nextId = 1;
-  private pending = new Map<number, Pending>();
   private progress: Progress | null = null;
+  /** Workers that can read lines: the main one, then helpers as they finish loading. */
+  private lanes: Lane[] = [];
+  private waiting: (() => void)[] = [];
+  /** Lines that can be read at the same time (helpers still loading count: they join shortly). */
+  concurrency = 1;
 
   init(onProgress?: Progress): Promise<string> {
     if (onProgress) this.progress = onProgress;
     if (this.ready) return this.ready;
-    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    this.ready = new Promise((resolve, reject) => {
-      this.worker!.onmessage = (ev: MessageEvent<WorkerResponse>) => {
-        const m = ev.data;
-        if (m.type === 'progress') this.progress?.(m);
-        else if (m.type === 'ready') resolve(m.backend);
-        else if (m.type === 'error' && m.id === undefined) { this.ready = null; reject(new Error(m.message)); }
-        else if (m.type === 'error') { this.pending.get(m.id!)?.reject(new Error(m.message)); this.pending.delete(m.id!); }
-        else if ('id' in m) { this.pending.get(m.id)?.resolve(m); this.pending.delete(m.id); }
-      };
-      this.worker!.onerror = (e) => { this.ready = null; reject(new Error(e.message || 'OCR worker failed to start')); };
-    });
-    this.worker.postMessage({ type: 'init', base: BASE } satisfies WorkerRequest);
+    const main = new Lane(false, (p) => this.progress?.(p));
+    this.main = main;
+    this.ready = main.ready;
+    main.ready.then(() => {
+      this.lanes.push(main);
+      // Helpers load after the main worker (their model comes from the browser's cache by then).
+      const n = helperCount();
+      this.concurrency = 1 + n;
+      for (let i = 0; i < n; i++) {
+        const h = new Lane(true, () => {});
+        h.ready.then(() => { this.lanes.push(h); this.release(); }, (e) => { this.concurrency = Math.max(1, this.concurrency - 1); console.warn('OCR helper', e); });
+      }
+    }, () => { this.ready = null; this.main = null; });
     return this.ready;
   }
 
   private async request<T extends WorkerResponse>(msg: WorkerRequest & { id: number }, transfer: Transferable[] = []): Promise<T> {
     await this.init();
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(msg.id, { resolve: resolve as (m: WorkerResponse) => void, reject });
-      this.worker!.postMessage(msg, transfer);
-    });
+    return this.main!.request<T>(msg, transfer);
+  }
+
+  private release() {
+    this.waiting.shift()?.();
+  }
+
+  /** Reads one detected line of `canvas`, on whichever worker is free. */
+  async recLine(canvas: HTMLCanvasElement, geom: LineGeomMsg): Promise<OcrLine | null> {
+    await this.init();
+    let lane: Lane | undefined;
+    while (!(lane = this.lanes.find((l) => !l.busy))) await new Promise<void>((r) => this.waiting.push(r));
+    lane.busy++;
+    try {
+      // Only the pixels around the line travel to the worker.
+      const pts = [...geom.quad, ...(geom.mid ?? [])];
+      const th = Math.hypot(geom.quad[3].x - geom.quad[0].x, geom.quad[3].y - geom.quad[0].y);
+      const pad = Math.ceil(th * 0.75) + 4;
+      const x = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.x)) - pad)), y = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.y)) - pad));
+      const w = Math.max(1, Math.min(canvas.width, Math.ceil(Math.max(...pts.map((p) => p.x)) + pad)) - x);
+      const h = Math.max(1, Math.min(canvas.height, Math.ceil(Math.max(...pts.map((p) => p.y)) + pad)) - y);
+      const src = rasterize(canvas, { x, y, w, h }, w, h);
+      const shift = (p: Point, d: 1 | -1): Point => ({ x: p.x + d * x, y: p.y + d * y });
+      const local: LineGeomMsg = { ...geom, quad: geom.quad.map((p) => shift(p, -1)) as LineGeomMsg['quad'], mid: geom.mid?.map((p) => shift(p, -1)) };
+      const m = await lane.request<Extract<WorkerResponse, { type: 'recognized' }>>({ type: 'rec', id: this.nextId++, src, geom: local }, [src.data.buffer]);
+      if (!m.line) return null;
+      const quad = m.line.quad.map((p) => shift(p, 1)) as OcrLine['quad'];
+      return { ...m.line, quad, box: quadBox(quad), mid: m.line.mid?.map((p) => shift(p, 1)) };
+    } finally {
+      lane.busy--;
+      this.release();
+    }
   }
 
   async run(det: RGBAImage, src: RGBAImage, opts: OcrOptions) {
@@ -66,12 +149,34 @@ class LocalEngine {
     return { lines: m.lines, ms: m.ms };
   }
 
-  async setImage(imageId: number, src: RGBAImage) {
-    await this.request({ type: 'image', id: this.nextId++, imageId, src }, [src.data.buffer]);
-  }
-
-  async detect(imageId: number, det: RGBAImage, opts: OcrOptions): Promise<LineGeomMsg[]> {
-    const m = await this.request<Extract<WorkerResponse, { type: 'detected' }>>({ type: 'detect', id: this.nextId++, imageId, det, opts }, [det.data.buffer]);
+  /** Finds the text lines of a photo of width × height from `det`, a scaled-down copy of it. */
+  async detect(det: RGBAImage, width: number, height: number, opts: OcrOptions): Promise<LineGeomMsg[]> {
+    await this.init();
+    const lanes = [...this.lanes];
+    const tall = det.height >= det.width;
+    const long = tall ? det.height : det.width;
+    // The detector's input sides are multiples of 32: so are the bands.
+    const k = Math.min(lanes.length, Math.floor(long / 256));
+    if (k < 2) {
+      const m = await this.request<Extract<WorkerResponse, { type: 'detected' }>>({ type: 'detect', id: this.nextId++, det, width, height, opts }, [det.data.buffer]);
+      return m.geoms;
+    }
+    // One band of the picture per worker, each with a margin of context on both sides; the
+    // probability maps are stitched back together (margins dropped) and lines found on the whole.
+    const MARGIN = 96;
+    const cuts = Array.from({ length: k + 1 }, (_, i) => (i === k ? long : Math.round((long * i) / k / 32) * 32));
+    const prob = new Float32Array(det.width * det.height);
+    await Promise.all(lanes.slice(0, k).map(async (lane, i) => {
+      const a = Math.max(0, cuts[i] - MARGIN), b = Math.min(long, cuts[i + 1] + MARGIN);
+      const band = cropRGBA(det, tall ? 0 : a, tall ? a : 0, tall ? det.width : b - a, tall ? b - a : det.height);
+      const m = await lane.request<Extract<WorkerResponse, { type: 'prob' }>>({ type: 'detProb', id: this.nextId++, det: band }, [band.data.buffer]);
+      if (m.width !== band.width || m.height !== band.height) throw new Error('Unexpected detector output size');
+      for (let p = cuts[i]; p < cuts[i + 1]; p++) {
+        if (tall) prob.set(m.data.subarray((p - a) * m.width, (p - a + 1) * m.width), p * det.width);
+        else for (let y = 0; y < det.height; y++) prob[y * det.width + p] = m.data[y * m.width + (p - a)];
+      }
+    }));
+    const m = await this.request<Extract<WorkerResponse, { type: 'detected' }>>({ type: 'detPost', id: this.nextId++, prob, pw: det.width, ph: det.height, width, height, opts }, [prob.buffer]);
     return m.geoms;
   }
 
@@ -109,11 +214,6 @@ class LocalEngine {
   async handwriting(src: RGBAImage): Promise<{ c: string; p: number }[]> {
     const m = await this.request<Extract<WorkerResponse, { type: 'written' }>>({ type: 'write', id: this.nextId++, src }, [src.data.buffer]);
     return m.chars;
-  }
-
-  async rec(imageId: number, geoms: LineGeomMsg[]): Promise<(OcrLine | null)[]> {
-    const m = await this.request<Extract<WorkerResponse, { type: 'recognized' }>>({ type: 'rec', id: this.nextId++, imageId, geoms });
-    return m.lines;
   }
 }
 

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dictProgress, dicts, ocrState, refreshDicts, scan, settings, showToast, view } from '../store';
+import { dictProgress, dicts, ocrState, refreshDicts, refreshSavedScans, savedOpen, savedScans, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
-import { ensureOcrEngine, openImage, openPdfFile, openText } from '../scanActions';
+import { ensureOcrEngine, openImage, openPdfFile, openText, textDoc } from '../scanActions';
+import { lookupAt } from '../dictionaries';
+import type { TermResult } from '../lib/lookup';
+import { romajiToHiragana } from '../lib/kana';
+import { Popup } from './Popup';
+import { MineSheet } from './MineSheet';
 import { isAndroid } from '../lib/anki';
 import { isNative, readClipboardText } from '../lib/native';
 
@@ -20,19 +25,82 @@ const sourceName = (f: File) => {
 };
 const openFile = (f: File) => (isPdf(f) ? openPdfFile(f, f.name.replace(/\.pdf$/i, '')) : openImage(f, sourceName(f)));
 
+const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const toKatakana = (h: string) => h.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+
+/** Looks a search up: Japanese as typed; romaji as kana. `whole` says one entry covers all of it. */
+async function search(query: string): Promise<{ doc: Scan; results: TermResult[]; whole: boolean }> {
+  const text = query.trim();
+  const kana = romajiToHiragana(text);
+  for (const t of kana ? [kana, toKatakana(kana)] : [text]) {
+    const doc = textDoc(t);
+    const results = await lookupAt(doc.text, 0);
+    if (results.length || !kana || t !== kana) {
+      const span = results[0] ? results[0].span ?? results[0].length : 0;
+      return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+    }
+  }
+  return { doc: textDoc(text), results: [], whole: false };
+}
+
+const CameraIcon = () => (
+  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 8.5a2 2 0 0 1 2-2h2.2l1.4-2h6.8l1.4 2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    <circle cx="12" cy="13" r="3.8" />
+  </svg>
+);
+const UploadIcon = () => (
+  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 16V4" />
+    <path d="M7 9l5-5 5 5" />
+    <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+  </svg>
+);
+const ClipboardIcon = () => (
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="5" y="4.5" width="14" height="16.5" rx="1.5" />
+    <path d="M9 4.5V3h6v1.5" />
+    <path d="M9 10h6M9 14h6" />
+  </svg>
+);
+
 export function CaptureView() {
   const cameraRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [pasting, setPasting] = useState(false);
-  const [pasteText, setPasteText] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<{ query: string; doc: Scan; results: TermResult[] } | null>(null);
+  const [mine, setMine] = useState<TermResult | null>(null);
+  useEffect(() => { void refreshSavedScans(); }, []);
 
-  // Paste text: what's on the clipboard is opened on the Read tab straight away (and its first
-  // word looked up). Only when the clipboard is empty or can't be read is a box shown instead.
-  const openTextInput = async () => {
-    if (pasting) { setPasting(false); return; }
+  // Search as you type: the dictionary answers under the box (after a short pause in typing).
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setFound(null); return; }
+    let stale = false;
+    const t = setTimeout(async () => {
+      try {
+        const r = await search(q);
+        if (!stale) setFound({ query: q, doc: r.doc, results: r.results });
+      } catch (e) {
+        if (!stale) showToast(String((e as Error).message ?? e), 'error');
+      }
+    }, 160);
+    return () => { stale = true; clearTimeout(t); };
+  }, [query]);
+
+  // A single word is looked up here; anything longer opens on the Read tab to pick words from.
+  const openOrSearch = async (text: string) => {
+    const t = text.trim();
+    if (!t) return;
+    const r = await search(t);
+    if (r.whole || !JA.test(t)) setQuery(t);
+    else openText(t, '');
+  };
+  const pasteClipboard = async () => {
     const clip = (await readClipboardText()).trim();
-    if (clip) openText(clip, '');
-    else setPasting(true);
+    if (clip) await openOrSearch(clip);
+    else inputRef.current?.focus(); // nothing to paste (or not allowed): type or paste by hand
   };
 
   const onFile = async (e: Event) => {
@@ -77,38 +145,41 @@ export function CaptureView() {
 
       <DictionaryCard />
 
+      <form class="search-row" onSubmit={(e) => { e.preventDefault(); void openOrSearch(query); }}>
+        <input
+          ref={inputRef} type="search" lang="ja" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
+          placeholder="Search" aria-label="Search the dictionary" value={query}
+          onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+          onPaste={(e) => {
+            // Pasting a sentence into the empty box opens it for reading, like the clipboard button.
+            const t = e.clipboardData?.getData('text') ?? '';
+            if (!query && t.trim()) { e.preventDefault(); void openOrSearch(t); }
+          }}
+          data-testid="search-input"
+        />
+        <button type="button" class="icon-button paste" onClick={pasteClipboard} title="Paste" aria-label="Paste from the clipboard" data-testid="text-button"><ClipboardIcon /></button>
+      </form>
+
+      {found && (
+        <div class="search-results" data-testid="search-results">
+          <Popup
+            docked key={found.query + ':' + found.results.length} doc={found.doc} index={0} results={found.results} anchor={new DOMRect()}
+            onClose={() => { setQuery(''); setFound(null); }} onRelookup={() => {}} onEdit={(r) => setMine(r)}
+          />
+        </div>
+      )}
+      {mine && found && <MineSheet req={{ result: mine, index: 0 }} doc={found.doc} onClose={() => setMine(null)} />}
+
       <div class="capture-buttons">
-        <button class="big-button primary" onClick={() => cameraRef.current?.click()}>
-          <span class="big-icon">📷</span>Camera
-        </button>
-        <button class="big-button" onClick={() => fileRef.current?.click()}>
-          <span class="big-icon">🖼</span>Image / PDF
-        </button>
-        <button class="big-button" onClick={openTextInput} data-testid="text-button">
-          <span class="big-icon">⌨</span>Paste text
-        </button>
+        <button class="big-button" onClick={() => cameraRef.current?.click()} title="Camera" aria-label="Take a photo" data-testid="camera-button"><CameraIcon /></button>
+        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
       <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf" hidden onChange={onFile} data-testid="file-input" />
 
-      {pasting && (
-        <div class="card">
-          <textarea
-            class="paste-area"
-            lang="ja"
-            placeholder="ここに日本語のテキストを貼り付け…"
-            value={pasteText}
-            onInput={(e) => setPasteText((e.target as HTMLTextAreaElement).value)}
-          />
-          <button class="button primary" disabled={!pasteText.trim()} onClick={() => openText(pasteText, '')}>
-            Read
-          </button>
-        </div>
-      )}
-
-      {scan.value && (
-        <button class="button link" onClick={() => (view.value = 'scan')}>
-          ← Back
+      {savedScans.value.length > 0 && (
+        <button class="button link" onClick={() => { view.value = 'scan'; savedOpen.value = true; }} data-testid="saved-link">
+          Saved scans ({savedScans.value.length})
         </button>
       )}
 

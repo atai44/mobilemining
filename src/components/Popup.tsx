@@ -12,7 +12,7 @@ import { pitchHtml, downstepPosition } from '../lib/pitch';
 import { BUILTIN_KANJIDIC } from '../lib/settings';
 import { enabledDictionaries, lookupAt } from '../dictionaries';
 import { markerValues, miningContext, quickMine } from '../mining';
-import { scan, settings, showToast } from '../store';
+import { scan, settings, showToast, type Scan } from '../store';
 import { correctChar } from '../scanActions';
 
 interface Props {
@@ -24,11 +24,16 @@ interface Props {
   onClose: () => void;
   onRelookup: () => void;
   onEdit: (r: TermResult) => void;
+  /** Text looked up outside the open scan (the search box): used in its place. */
+  doc?: Scan;
+  /** Docked panel folded down to its title bar. */
+  collapsed?: boolean;
+  onToggle?: () => void;
 }
 
 type AnkiState = { dupes: number[]; added?: number; busy?: boolean };
 
-export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit }: Props) {
+export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit, doc, collapsed, onToggle }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [kanji, setKanji] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
@@ -64,7 +69,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     const st = settings.value;
     if (nested || !usesApi(st) || !st.anki.model || !st.anki.checkForDuplicates || !results.length) return;
     let cancelled = false;
-    const s = scan.value!;
+    const s = doc ?? scan.value!;
     const ctx = miningContext(s, index, st.display.hardLineBreaks);
     Promise.all(
       results.slice(0, 10).map(async (r) => {
@@ -111,7 +116,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     ref.current?.scrollTo({ top: 0 });
   };
 
-  const s = scan.value!;
+  const s = doc ?? scan.value!;
   const meta = s.meta[index];
   const tapped = s.text[index];
 
@@ -129,7 +134,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     if (!st.anki.quickAdd || nested) { onEdit(r); return; }
     const k = key(r);
     setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: true } }));
-    const out = await quickMine(r, index, force);
+    const out = await quickMine(r, index, force, doc);
     setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: false, added: out.sent?.noteId } }));
     if (out.error) showToast(out.error, 'error');
     else if (out.sent) showToast(`${out.sent.action === 'updated' ? 'Updated' : 'Added'} 「${r.expression}」${out.sent.warning ? ` · ${out.sent.warning}` : ''}`, out.sent.warning ? 'info' : 'ok');
@@ -152,6 +157,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
         <div class="popup-nav">
           {nested && <button class="button small" onClick={() => setStack(stack.slice(0, -1))}>← Back</button>}
           <span class="muted small grow" lang="ja">{nested ? stack[stack.length - 1].query : results[0] ? `${results[0].source}` : tapped}</span>
+          {docked && onToggle && <button class="icon-button small" onClick={onToggle} aria-label={collapsed ? 'Show dictionary' : 'Hide dictionary'} aria-expanded={!collapsed} data-testid="toggle-panel">{collapsed ? '▴' : '▾'}</button>}
           {docked && <button class="icon-button small" onClick={onClose} aria-label="Close dictionary" data-testid="close-panel">✕</button>}
         </div>
       )}
