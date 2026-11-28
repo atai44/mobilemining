@@ -284,16 +284,18 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
   // before, like one long document. (Wheel on desktop; on a touch screen, pull past the edge.)
   const [pull, setPull] = useState<{ dir: 1 | -1; ready: boolean } | null>(null);
   const turnTo = useRef<'top' | 'bottom' | null>(null);
+  const turnedAt = useRef(0);
   useEffect(() => {
     const el = scrollRef.current;
     const doc = s.doc;
     if (!el || !doc || doc.pages < 2) return;
     const atEnd = (dir: 1 | -1) => (dir > 0 ? el.scrollTop + el.clientHeight >= el.scrollHeight - 2 : el.scrollTop <= 1);
     const can = (dir: 1 | -1) => (dir > 0 ? doc.page < doc.pages : doc.page > 1);
-    const turn = (dir: 1 | -1) => { turnTo.current = dir > 0 ? 'top' : 'bottom'; setPull(null); void showPdfPage(doc.page + dir); };
+    const turn = (dir: 1 | -1) => { turnedAt.current = performance.now(); turnTo.current = dir > 0 ? 'top' : 'bottom'; setPull(null); void showPdfPage(doc.page + dir); };
     let acc = 0, last = 0;
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || !e.deltaY) return;
+      // The same flick of the wheel that turned the page must not turn the next one too.
+      if (e.ctrlKey || !e.deltaY || performance.now() - turnedAt.current < 900) return;
       const dir = e.deltaY > 0 ? 1 : -1;
       if (!atEnd(dir) || !can(dir)) { acc = 0; return; }
       if (e.timeStamp - last > 400 || Math.sign(acc) !== dir) acc = 0;

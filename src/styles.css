@@ -515,3 +515,6 @@ progress { height: 6px; }
 .app.immersive .page-pull.prev { top: 12px; }
 .immersive-exit { position: fixed; top: calc(6px + env(safe-area-inset-top)); right: 6px; z-index: 40; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(128, 128, 128, 0.35); color: #fff; font-size: 1.1rem; line-height: 1; cursor: pointer; opacity: 0.55; }
 .immersive-exit:active { opacity: 1; }
+
+/* On a touch screen the page is zoomed by pinching: the − / + buttons give their room to the rest */
+@media (pointer: coarse) and (max-width: 560px) { .toolbar .zoom-btn { display: none; } }
