@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, checkOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -13,7 +13,7 @@ import { lookupAt as dictLookup } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
-import { unknownSpans } from '../review';
+import { knownWords, unknownSpans } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -56,8 +56,10 @@ export function ScanView() {
     if (!filter || !s || !settled) { unknownMarks.value = new Set(); return; }
     let stale = false;
     unknownMarks.value = null;
+    const t0 = performance.now();
     unknownSpans(s.text, filter, () => stale).then((spans) => {
       if (stale) return;
+      console.info(`Anki check: ${s.text.length} characters in ${Math.round(performance.now() - t0)} ms`);
       const set = new Set<number>();
       for (const sp of spans) for (let i = sp.start; i < sp.end; i++) set.add(i);
       unknownMarks.value = set;
@@ -159,6 +161,7 @@ export function ScanView() {
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
       {savedOpen.value && !lookupPanel.value && <SavedScans />}
+      {checkOpen.value && !lookupPanel.value && <CheckSheet />}
       {filter && unknownMarks.value === null && <div class="review-busy" data-testid="review-busy">Checking…</div>}
     </div>
   );
@@ -473,6 +476,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         <button class="button small" onClick={() => rotateScan()} title="Rotate 90°">⟳</button>
         <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
         <button class="button small" onClick={() => { setDraw(null); setSections(false); setSelArea(null); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
+        <button class="button small" onClick={() => (checkOpen.value = true)} title="Check against Anki" data-testid="anki-check">✓</button>
         <select class="small" value={orientation} onChange={(e) => setOrientation((e.target as HTMLSelectElement).value as Orientation)} title="Text direction">
           <option value="auto">Auto</option>
           <option value="horizontal">横</option>
@@ -561,6 +565,49 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
       {!sections && selArea && <AreaBar id={selArea} onDone={() => setSelArea(null)} />}
       {!pg || pg.phase !== 'done' || s.lines.length || s.busy ? null : <div class="banner small">{s.error ?? 'No text found'}</div>}
     </section>
+  );
+}
+
+/**
+ * Marks the words on the page that aren't in the user's Anki cards (optionally within a range of
+ * frequency ranks) and puts the menus away, so the page can simply be read.
+ */
+function CheckSheet() {
+  const [min, setMin] = useState('');
+  const [max, setMax] = useState('');
+  const [busy, setBusy] = useState(false);
+  const close = () => (checkOpen.value = false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const num = (v: string) => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
+      const { known, fromAnki } = await knownWords();
+      reviewFilter.value = { known, min: num(min), max: num(max) };
+      immersive.value = true;
+      showToast(`${known.size.toLocaleString()} known words (${fromAnki.toLocaleString()} from Anki) · ⋯ to leave`, 'info');
+      close();
+    } catch (e) {
+      showToast(String((e as Error).message ?? e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && close()}>
+      <form class="sheet" onSubmit={(e) => { e.preventDefault(); void run(); }} data-testid="check-form">
+        <div class="sheet-head">
+          <h2>Check against Anki</h2>
+          <button class="icon-button small" type="button" onClick={close} aria-label="Close">✕</button>
+        </div>
+        <p class="muted small">Marks the words on this page that aren't in your cards, and hides the menus.</p>
+        <div class="check-form">
+          <span class="small muted">Frequency rank</span>
+          <input type="number" inputMode="numeric" min={1} placeholder="from" value={min} onInput={(e) => setMin((e.target as HTMLInputElement).value)} aria-label="Lowest frequency rank" data-testid="check-min" />
+          <input type="number" inputMode="numeric" min={1} placeholder="to" value={max} onInput={(e) => setMax((e.target as HTMLInputElement).value)} aria-label="Highest frequency rank" data-testid="check-max" />
+        </div>
+        <div class="sheet-actions"><button class="button primary" type="submit" disabled={busy} data-testid="check-run">{busy ? 'Reading your cards…' : 'Check'}</button></div>
+      </form>
+    </div>
   );
 }
 
@@ -928,6 +975,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <button class="button small" onClick={copy} disabled={empty} title="Copy">⧉</button>
         <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
         <button class="button small" onClick={() => { setEditing(false); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
+        <button class="button small" onClick={() => (checkOpen.value = true)} title="Check against Anki" data-testid="anki-check">✓</button>
         <span class="spacer" />
         {s.timing !== undefined && <span class="muted small">{(s.timing / 1000).toFixed(1)}s</span>}
       </div>

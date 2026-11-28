@@ -998,10 +998,9 @@ await shot('09-mined');
   const noRead = !(await page.$('[data-testid=ocr-progress]'));
   await toText();
   check((await readerText()) === upright && noRead && rowName === 'My page', `a saved scan, named by the user, opens from the start screen with its text, without being read again (${rowName}; ${total}; ${openMs} ms)`);
-  // Check the saved scan against Anki: it opens with the menus hidden and the words not in Anki marked
+  // Check the page against Anki: the menus are hidden and the words not in Anki marked
   await toImage();
-  await page.click('[data-testid=saved-button]');
-  await page.click('[data-testid=saved-check]');
+  await page.click('[data-testid=anki-check]');
   await page.click('[data-testid=check-run]');
   await page.waitForSelector('[data-testid=image-reader] .ch.unk', { timeout: 60_000 }).catch(() => {});
   await page.waitForFunction(() => !document.querySelector('[data-testid=review-busy]'), null, { timeout: 60_000 }).catch(() => {});
@@ -1012,7 +1011,7 @@ await shot('09-mined');
   const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
   const words = marked.map((i) => pageText[i]).join('');
   const cleared = !(await page.$('[data-testid=reader] span.unk'));
-  check(hiddenMenus && words.includes('吾輩') && words.includes('見当') && !words.includes('名前') && !words.includes('昨日') && !words.includes('はま') && cleared, `checking a saved scan against Anki marks only the words that aren't there (marked: ${words})`);
+  check(hiddenMenus && words.includes('吾輩') && words.includes('見当') && !words.includes('名前') && !words.includes('昨日') && !words.includes('はま') && cleared, `checking a page against Anki marks only the words that aren't there (marked: ${words})`);
   await toImage();
   page.once('dialog', (d) => d.accept());
   await page.click('[data-testid=saved-button]');

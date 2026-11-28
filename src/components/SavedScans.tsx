@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { openSavedScan, removeSavedScan, saveCurrentScan } from '../scanActions';
-import { immersive, reviewFilter, savedOpen, savedScans, refreshSavedScans, scan, showToast } from '../store';
-import { knownWords } from '../review';
+import { savedOpen, savedScans, refreshSavedScans, scan, showToast } from '../store';
 
 export const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
 
@@ -12,19 +11,6 @@ export const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` :
 export function SavedScans({ inline }: { inline?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState('');
-  // Checking a scan against Anki: opened per scan, with optional frequency bounds.
-  const [checking, setChecking] = useState<string | null>(null);
-  const [min, setMin] = useState('');
-  const [max, setMax] = useState('');
-  const check = (id: string) => run(id, async () => {
-    const num = (v: string) => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
-    const { known, fromAnki } = await knownWords();
-    await openSavedScan(id);
-    reviewFilter.value = { known, min: num(min), max: num(max) };
-    immersive.value = true;
-    showToast(`${known.size.toLocaleString()} known words (${fromAnki.toLocaleString()} from Anki) · ⋯ to leave`, 'info');
-    close();
-  });
   useEffect(() => { void refreshSavedScans(); }, []);
   useEffect(() => {
     if (inline) return;
@@ -80,19 +66,10 @@ export function SavedScans({ inline }: { inline?: boolean }) {
                 <button class="button small" disabled={busy !== null} onClick={() => run(x.id, async () => { await openSavedScan(x.id); close(); })} data-testid="saved-open">
                   {busy === x.id ? 'Opening…' : 'Open'}
                 </button>
-                <button class="button small" disabled={busy !== null} onClick={() => setChecking(checking === x.id ? null : x.id)} data-testid="saved-check">Check…</button>
                 <button class="button small danger" disabled={busy !== null} onClick={() => confirm(`Delete “${x.name}”?`) && run(x.id, () => removeSavedScan(x.id))} data-testid="saved-delete">
                   Delete
                 </button>
               </div>
-              {checking === x.id && (
-                <form class="check-form" onSubmit={(e) => { e.preventDefault(); void check(x.id); }} data-testid="check-form">
-                  <span class="small muted">Mark words not in Anki. Frequency rank</span>
-                  <input type="number" inputMode="numeric" min={1} placeholder="from" value={min} onInput={(e) => setMin((e.target as HTMLInputElement).value)} aria-label="Lowest frequency rank" data-testid="check-min" />
-                  <input type="number" inputMode="numeric" min={1} placeholder="to" value={max} onInput={(e) => setMax((e.target as HTMLInputElement).value)} aria-label="Highest frequency rank" data-testid="check-max" />
-                  <button class="button small primary" type="submit" disabled={busy !== null} data-testid="check-run">Check against Anki</button>
-                </form>
-              )}
             </div>
           </li>
         ))}
