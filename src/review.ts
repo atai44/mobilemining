@@ -46,6 +46,9 @@ function isGrammar(r: TermResult): boolean {
   if ([...r.source].length === 1) return true;
   // Kana that happens to spell a word normally written in kanji is usually two words run together
   // (は + まだ read as はま): only words that really are written in kana count.
+  // Likewise hiragana that only matches a katakana word (はま ≠ ハマ), and the other way round.
+  const kata = (t: string) => /[\u30a1-\u30fa]/.test(t);
+  if (kata(r.source) !== kata(r.expression)) return true;
   const e = r.entry;
   if (e) return e.k.length > 0 && !e.s.some((s) => s.m?.includes('uk'));
   return /\p{Script=Han}/u.test(r.expression);
