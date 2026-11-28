@@ -610,7 +610,7 @@ await shot('08b-zoomed');
     await page.waitForTimeout(300);
     const [smallId] = await ids();
     await page.click('[data-testid=select-area]');
-    await page.mouse.move(z.x + 20, z.y + 20); await page.mouse.down(); await page.mouse.move(z.x + 180, z.y + 160, { steps: 6 }); await page.mouse.up();
+    await page.mouse.move(z.x + 5, z.y + 5); await page.mouse.down(); await page.mouse.move(z.x + 180, z.y + 160, { steps: 6 }); await page.mouse.up();
     await page.waitForTimeout(400);
     const after = await ids();
     check(!!smallId && after.length === 1 && after[0] !== smallId && (await nBoxes()) === n0 + 1, `drawing over a small selected box replaces it (${smallId} → ${after.join(', ')})`);
