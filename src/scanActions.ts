@@ -200,7 +200,7 @@ async function prefetchPdf(n: number) {
     const pg = freshPage();
     checkedOrientation.add(canvas);
     const snap = doc.snaps.get(n);
-    if (snap) Object.assign(pg, pageFromSnap(snap));
+    if (snap && !(textChars >= 4 && untouched(snap))) Object.assign(pg, pageFromSnap(snap));
     else if (textChars >= 4) { pg.extra = lines; pg.phase = 'done'; }
     else { pg.phase = 'read'; pg.session = new OcrSession(canvas, { ...o }, () => scheduleRebuild()); }
     pdfPages.set(n, { page: pg, scan: { ...blankScan(canvas, url, `${doc.name} p.${n}`, doc.ref), doc: { page: n, pages: doc.doc.numPages } } });
@@ -451,7 +451,7 @@ export async function showPdfPage(n: number) {
   view.value = 'scan';
   trimPdfPages();
   const snap = pdf.snaps.get(num);
-  if (snap) {
+  if (snap && !(textChars >= 4 && untouched(snap))) {
     applySnap(snap);
   } else if (textChars >= 4) {
     page.extra = lines;
@@ -915,6 +915,12 @@ function pageFromSnap(snap: PageSnap): Partial<Page> {
     phase: 'done',
   };
 }
+
+/**
+ * A saved page that is nothing but the PDF's own text, as it came. It is taken from the PDF again
+ * instead of from the save, so improvements to how PDF text is placed reach saved scans too.
+ */
+const untouched = (snap: PageSnap) => !snap.text && !snap.sections && !snap.areas.length && (snap.lines as OcrLine[]).every((l) => /^p\d+$/.test(l.key ?? '') && l.chars.every((c) => !c.fixed));
 
 /** Shows a saved reading on the page that was just opened. */
 function applySnap(snap: PageSnap) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { headwordStatus, rebuildHeadwords, resetHeadwords } from '../../dictionaries';
-import { showToast } from '../../store';
+import { settings, showToast, updateSettings } from '../../store';
 
 /** Settings few people need. */
 export function AdvancedSettings() {
@@ -25,6 +25,14 @@ export function AdvancedSettings() {
   return (
     <section class="card" data-testid="advanced-settings">
       <h2>Advanced</h2>
+      <div class="field">
+        <span>New words: frequency rank</span>
+        <p class="muted small">“New words” on the Read tab marks the words that aren't in your Anki cards. Limit it to a range of frequency ranks (1 is the most common word); leave a box empty for no limit.</p>
+        <div class="row">
+          <input type="number" inputMode="numeric" min={1} placeholder="from" value={settings.value.review.min || ''} onInput={(e) => updateSettings((s) => (s.review.min = Math.max(0, Number((e.target as HTMLInputElement).value) || 0)))} aria-label="Lowest frequency rank" data-testid="review-min" />
+          <input type="number" inputMode="numeric" min={1} placeholder="to" value={settings.value.review.max || ''} onInput={(e) => updateSettings((s) => (s.review.max = Math.max(0, Number((e.target as HTMLInputElement).value) || 0)))} aria-label="Highest frequency rank" data-testid="review-max" />
+        </div>
+      </div>
       <div class="field">
         <span>Pattern search word list</span>
         <p class="muted small">

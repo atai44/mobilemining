@@ -963,8 +963,15 @@ await shot('09-mined');
   await page.locator('[data-testid=image-reader] polygon[data-i="2"]').click({ force: true });
   const dict = await page.waitForSelector('[data-testid=popup] .entry, [data-testid=popup] .empty', { timeout: 10_000 }).then(() => true, () => false);
   const alts = await page.$eval('[data-testid=popup] .ocr-alts', (e) => getComputedStyle(e).display).catch(() => 'absent');
-  await page.click('[data-testid=eye-toggle]');
+  const spot = await page.$eval('[data-testid=image-reader]', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height - 30 }; });
+  await page.mouse.click(spot.x, spot.y); await page.mouse.click(spot.x, spot.y); // double tap brings the menus back
+  await page.waitForTimeout(300);
   check(hidden === 'false,false,false' && dict && alts === 'none' && (await shown()) === 'true,true,true', `hide-everything mode shows only the page and the dictionary, and comes back (${hidden}; ${await shown()})`);
+  await page.click('[data-testid=close-panel]', { timeout: 1500 }).catch(() => {});
+  // A tap on punctuation looks up the word beside it
+  await tapChar('。');
+  const beside = await page.$eval('[data-testid=popup] .popup-nav', (e) => e.textContent).catch(() => '');
+  check(/ある|無い|つかぬ|読ま|た/.test(beside), `a tap on punctuation looks up the word beside it (${beside.trim().slice(0, 12)})`);
   await page.click('[data-testid=close-panel]');
 
   // Turn the photo four times: the fourth turn is the first one again, shown without reading
@@ -1004,15 +1011,15 @@ await shot('09-mined');
   // Check the page against Anki: the menus are hidden and the words not in Anki marked
   await toImage();
   await page.click('[data-testid=anki-check]');
-  await page.click('[data-testid=check-run]');
   await page.waitForSelector('[data-testid=image-reader] .ch.unk', { timeout: 60_000 }).catch(() => {});
   await page.waitForFunction(() => !document.querySelector('[data-testid=review-busy]'), null, { timeout: 60_000 }).catch(() => {});
   const marked = await page.$$eval('[data-testid=image-reader] .ch.unk', (els) => els.map((e) => Number(e.dataset.i)));
-  const hiddenMenus = await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).display === 'none');
-  await page.click('[data-testid=eye-toggle]');
+  const hiddenMenus = await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).display !== 'none'); // the menus stay
   await toText();
   const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
   const words = marked.map((i) => pageText[i]).join('');
+  await page.click('[data-testid=anki-check]'); // pressing it again takes the marks away
+  await page.waitForTimeout(300);
   const cleared = !(await page.$('[data-testid=reader] span.unk'));
   check(hiddenMenus && words.includes('吾輩') && words.includes('見当') && !words.includes('名前') && !words.includes('昨日') && !words.includes('はま') && cleared, `checking a page against Anki marks only the words that aren't there (marked: ${words})`);
   await toImage();

@@ -52,8 +52,6 @@ export const autoLookup = signal(false);
 export const lookupPanel = signal(false);
 /** Reading with everything put away: no tabs, toolbars or outlines; a tap on a word still looks it up. */
 export const immersive = signal(false);
-/** The "check against Anki" form is open (Read tab). */
-export const checkOpen = signal(false);
 /** A page being checked against Anki: words the user doesn't have are marked on it. */
 export const reviewFilter = signal<{ known: Set<string>; min?: number; max?: number } | null>(null);
 /** Characters of the page on screen that belong to words the user doesn't have (null while being worked out). */

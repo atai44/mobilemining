@@ -8,7 +8,11 @@ import { settings } from './store';
 export interface ReviewFilter {
   /** Words the user already has (as they appear in the word field of their cards). */
   known: Set<string>;
-  /** Frequency rank bounds (1 = most common); a bound that is set leaves out words with no rank. */
+  /**
+   * Frequency rank bounds (1 = most common). A word the frequency dictionary doesn't list is
+   * rarer than everything in it: it passes `min`, and passes `max` only when `max` is unset or
+   * beyond the end of the dictionary.
+   */
   min?: number;
   max?: number;
 }
@@ -65,7 +69,10 @@ function isGrammar(r: TermResult, ranked: boolean): boolean {
 export async function unknownSpans(text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ start: number; end: number }[]> {
   const occ = occurrenceFreqDicts();
   const enabled = enabledDictionaries();
-  const ranked = installedDictionaries.value.some((d) => d.kinds.includes('freq') && enabled.has(d.title) && !occ.has(d.title));
+  const freqDicts = settings.value.dictionaries.map((d) => installedDictionaries.value.find((x) => x.title === d.name)).filter((d) => !!d && d.kinds.includes('freq') && enabled.has(d.title) && !occ.has(d.title));
+  const ranked = freqDicts.length > 0;
+  /** How many entries the frequency dictionary in use has (ranks beyond it don't exist). */
+  const listed = freqDicts[0]?.counts.termMeta ?? 0;
   const out: { start: number; end: number }[] = [];
   let steps = 0;
   for (let i = 0; i < text.length; ) {
@@ -78,7 +85,9 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
     const same = results.filter((r) => r.length === top.length);
     const have = same.some((r) => filter.known.has(r.expression) || filter.known.has(r.source));
     const rank = top.frequencies.find((f) => !occ.has(f.dict))?.value;
-    const inRange = (filter.min === undefined || (rank !== undefined && rank >= filter.min)) && (filter.max === undefined || (rank !== undefined && rank <= filter.max));
+    const inRange = rank === undefined
+      ? filter.max === undefined || filter.max > listed
+      : (filter.min === undefined || rank >= filter.min) && (filter.max === undefined || rank <= filter.max);
     if (!have && inRange && !isGrammar(top, ranked)) out.push({ start: i, end: i + span });
     i += span;
     if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive

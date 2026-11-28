@@ -38,8 +38,9 @@ export interface Settings {
     theme: 'auto' | 'light' | 'dark';
     /** Colour of the looked-up word (#rrggbb). */
     highlight: string;
-    /** The Text button opens what is on the clipboard straight away. */
   };
+  /** "New words": only words whose frequency rank is in this range are marked (0 = no bound). */
+  review: { min: number; max: number };
   /** Dictionaries in priority order (built-in and imported). */
   dictionaries: DictionarySetting[];
   anki: {
@@ -77,6 +78,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   ocr: { engine: 'local', orientation: 'auto', detMaxSide: 1536, boxThresh: 0.5, unclipRatio: 1.5, cloudApiKey: '', autoRotate: true },
   display: { fontSize: 22, vertical: false, highlightLowConfidence: true, hardLineBreaks: false, furigana: 'ruby', theme: 'auto', highlight: '#facc15' },
+  review: { min: 0, max: 0 },
   dictionaries: [
     { name: BUILTIN_JMDICT, enabled: true },
     { name: BUILTIN_KANJIDIC, enabled: true },

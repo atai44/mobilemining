@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, checkOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -20,6 +20,10 @@ import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
 
 type Mode = 'image' | 'text';
+
+/** Punctuation and other marks nobody looks up. */
+const PUNCT = /^[\s\p{P}\p{S}]$/u;
+const OPENING = /^[「『（(【［\[〈《“‘]$/u;
 
 const PANEL_KEY = 'mobilemining.panelSize';
 const loadPanelSize = () => {
@@ -90,9 +94,20 @@ export function ScanView() {
   const popupIndex = popup ? (popup.pos ? indexOf(s, popup.pos) : popup.index) : -1;
   const livePopup = popup && popupIndex >= 0 && s.text[popupIndex] !== undefined ? popup : null;
 
-  const lookupAt = async (index: number, anchor: DOMRect) => {
+  const lookupAt = async (tapped: number, anchor: DOMRect) => {
     try {
       const cur = scan.value!;
+      // A tap that lands on punctuation was meant for the character beside it: the one after an
+      // opening bracket, otherwise the one before.
+      let index = tapped;
+      if (PUNCT.test(cur.text[index] ?? '')) {
+        const next = OPENING.test(cur.text[index]) ? index + 1 : index - 1;
+        const other = next === index + 1 ? index - 1 : index + 1;
+        const word = (i: number) => i >= 0 && i < cur.text.length && !PUNCT.test(cur.text[i]) && cur.text[i] !== '\n';
+        if (word(next)) index = next;
+        else if (word(other)) index = other;
+        else return;
+      }
       // The word may start before the tapped character (its later part was tapped).
       const found = await lookupAround(cur.text, index);
       setPopup({ pos: locate(cur, found.index), index: found.index, results: found.results, anchor, tapOffset: index - found.index });
@@ -108,6 +123,20 @@ export function ScanView() {
   // itself; a longer selection keeps its text on top, to pick words from (and as the card's sentence).
   const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const dictOnly = lookupPanel.value && !!hl && !s.text.some((c, i) => (i < hl.start || i >= hl.end) && JA.test(c));
+
+  // With the menus hidden, a double tap on the page brings them back (and closes what the first
+  // tap of the two looked up).
+  const lastTap = useRef({ t: 0, x: 0, y: 0 });
+  const onRootClick = (e: MouseEvent) => {
+    if (!immersive.value || (e.target as Element).closest?.('.dict-panel')) return;
+    const prev = lastTap.current;
+    lastTap.current = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (e.timeStamp - prev.t < 350 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 40) {
+      lastTap.current = { t: 0, x: 0, y: 0 };
+      immersive.value = false;
+      setPopup(null);
+    }
+  };
 
   // Drag the panel's edge to resize it.
   const startResize = (e: PointerEvent) => {
@@ -134,7 +163,7 @@ export function ScanView() {
   panelSizeRef.current = panelSize;
 
   return (
-    <div class={`scan ${livePopup ? 'has-panel' : ''} ${dictOnly ? 'dict-only' : ''}`} ref={rootRef} style={{ '--panel-size': `${Math.round(panelSize * 100)}%` }}>
+    <div class={`scan ${livePopup ? 'has-panel' : ''} ${dictOnly ? 'dict-only' : ''}`} ref={rootRef} onClick={onRootClick} style={{ '--panel-size': `${Math.round(panelSize * 100)}%` }}>
       <div class="scan-main">
         {effectiveMode === 'image' ? (
           <ImageReader highlight={hl} onTap={lookupAt} onEmptyTap={() => setPopup(null)} onShowText={() => setMode('text')} />
@@ -164,7 +193,6 @@ export function ScanView() {
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
       {savedOpen.value && !lookupPanel.value && <SavedScans />}
-      {checkOpen.value && !lookupPanel.value && <CheckSheet />}
       {filter && unknownMarks.value === null && <div class="review-busy" data-testid="review-busy">Checking…</div>}
     </div>
   );
@@ -479,7 +507,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         <Tool icon={<ZoomOutIcon />} label="Smaller" cls="zoom-btn" onClick={() => zoomAt(zoom / 1.4, ...centre())} title="Zoom out" />
         <Tool icon={<ZoomInIcon />} label="Larger" cls="zoom-btn" onClick={() => zoomAt(zoom * 1.4, ...centre())} title="Zoom in" />
         <Tool icon={<span>Aa</span>} label="Text" onClick={onShowText} title="Show the text" testid="show-text" />
-        <Tool icon={<NewWordsIcon />} label="New words" onClick={() => (checkOpen.value = true)} title="Mark the words that aren't in Anki" testid="anki-check" />
+        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
       </div>
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       <ProgressBar />
@@ -556,46 +584,20 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
 }
 
 /**
- * Marks the words on the page that aren't in the user's Anki cards (optionally within a range of
- * frequency ranks) and puts the menus away, so the page can simply be read.
+ * "New words": marks the words on the page that aren't in the user's Anki cards (within the
+ * frequency range chosen in Settings). Pressing it again takes the marks away.
  */
-function CheckSheet() {
-  const [min, setMin] = useState('');
-  const [max, setMax] = useState('');
-  const [busy, setBusy] = useState(false);
-  const close = () => (checkOpen.value = false);
-  const run = async () => {
-    setBusy(true);
-    try {
-      const num = (v: string) => (v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
-      const { known, fromAnki } = await knownWords();
-      reviewFilter.value = { known, min: num(min), max: num(max) };
-      immersive.value = true;
-      showToast(`${known.size.toLocaleString()} known words (${fromAnki.toLocaleString()} from Anki) · ⋯ to leave`, 'info');
-      close();
-    } catch (e) {
-      showToast(String((e as Error).message ?? e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && close()}>
-      <form class="sheet" onSubmit={(e) => { e.preventDefault(); void run(); }} data-testid="check-form">
-        <div class="sheet-head">
-          <h2>Check against Anki</h2>
-          <button class="icon-button small" type="button" onClick={close} aria-label="Close">✕</button>
-        </div>
-        <p class="muted small">Marks the words on this page that aren't in your cards, and hides the menus.</p>
-        <div class="check-form">
-          <span class="small muted">Frequency rank</span>
-          <input type="number" inputMode="numeric" min={1} placeholder="from" value={min} onInput={(e) => setMin((e.target as HTMLInputElement).value)} aria-label="Lowest frequency rank" data-testid="check-min" />
-          <input type="number" inputMode="numeric" min={1} placeholder="to" value={max} onInput={(e) => setMax((e.target as HTMLInputElement).value)} aria-label="Highest frequency rank" data-testid="check-max" />
-        </div>
-        <div class="sheet-actions"><button class="button primary" type="submit" disabled={busy} data-testid="check-run">{busy ? 'Reading your cards…' : 'Check'}</button></div>
-      </form>
-    </div>
-  );
+async function toggleNewWords() {
+  if (reviewFilter.value) { reviewFilter.value = null; return; }
+  try {
+    showToast('Reading your cards…', 'info');
+    const { known, fromAnki } = await knownWords();
+    const { min, max } = settings.value.review;
+    reviewFilter.value = { known, min: min > 0 ? min : undefined, max: max > 0 ? max : undefined };
+    showToast(`${known.size.toLocaleString()} known words (${fromAnki.toLocaleString()} from Anki)`, 'info');
+  } catch (e) {
+    showToast(String((e as Error).message ?? e), 'error');
+  }
 }
 
 /** PDF: jump to a page by number, or find text and jump to the page it is on. */
@@ -643,23 +645,17 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
   );
 }
 
-/**
- * The eye in the top corner of the page (below whatever bars are showing): hides the menus, or
- * brings them back. Struck through and solid while the menus are showing; plain and faint once
- * they are hidden.
- */
+/** The eye in the top corner of the page (below whatever bars are showing): puts the menus away. */
 function EyeToggle() {
-  if (lookupPanel.value) return null;
-  const off = immersive.value;
-  const label = off ? 'Show the menus' : 'Hide everything but the page';
+  if (lookupPanel.value || immersive.value) return null;
   return (
     <div class="eye-anchor">
       <button
-        class={`eye-toggle ${off ? 'hidden-menus' : 'shown-menus'}`}
-        onClick={() => { if (off) reviewFilter.value = null; immersive.value = !off; }}
-        title={label} aria-label={label} aria-pressed={off} data-testid="eye-toggle"
+        class="eye-toggle"
+        onClick={() => { immersive.value = true; showToast('Double-tap the page to bring the menus back', 'info'); }}
+        title="Hide everything but the page" aria-label="Hide everything but the page" data-testid="eye-toggle"
       >
-        <EyeIcon slash={!off} />
+        <EyeIcon slash />
       </button>
     </div>
   );
@@ -991,7 +987,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <Tool icon={<PencilIcon />} label="Edit" active={editing} onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit the text" />
         <Tool icon={<CopyIcon />} label="Copy" disabled={empty} onClick={copy} title="Copy the text" />
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
-        <Tool icon={<NewWordsIcon />} label="New words" onClick={() => (checkOpen.value = true)} title="Mark the words that aren't in Anki" testid="anki-check" />
+        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
       </div>
       <EyeToggle />
       {editing ? (
