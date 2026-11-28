@@ -274,29 +274,53 @@ export interface SavedScan {
   /** Page it was saved on (PDFs). */
   page: number;
   pageCount: number;
-  pages: Record<number, PageSnap>;
+  /** Pages whose reading is saved (kept apart from this record, which is listed often). */
+  readPages?: number[];
+  /** Readings inside the record itself: how earlier versions stored them (moved out when found). */
+  pages?: Record<number, PageSnap>;
   text?: string;
 }
+
+const pagesKey = (id: string) => `${id}:pages`;
 
 export async function listScans(): Promise<SavedScan[]> {
   const db = await openDb();
   const all = (await promisify(db.transaction('scans').objectStore('scans').getAll())) as SavedScan[];
+  // Earlier versions kept the readings inside these records, which made every listing load all
+  // of them: move them out.
+  for (const rec of all) {
+    if (!rec.pages) continue;
+    const pages = rec.pages;
+    delete rec.pages;
+    rec.readPages = Object.keys(pages).map(Number);
+    const tx = db.transaction(['scans', 'scanFiles'], 'readwrite');
+    tx.objectStore('scans').put(rec);
+    tx.objectStore('scanFiles').put(pages, pagesKey(rec.id));
+    await txDone(tx);
+  }
   return all.sort((a, b) => b.opened - a.opened);
 }
 
-export async function putScan(scan: SavedScan, file?: Blob): Promise<void> {
+/** Saves a scan's record; its photo / PDF and its pages' readings only when given. */
+export async function putScan(scan: SavedScan, file?: Blob, pages?: Record<number, PageSnap>): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(['scans', 'scanFiles'], 'readwrite');
-  tx.objectStore('scans').put(scan);
+  const rec = { ...scan };
+  delete rec.pages;
+  if (pages) rec.readPages = Object.keys(pages).map(Number);
+  tx.objectStore('scans').put(rec);
   if (file) tx.objectStore('scanFiles').put(file, scan.id);
+  if (pages) tx.objectStore('scanFiles').put(pages, pagesKey(scan.id));
   await txDone(tx);
 }
 
-export async function getScan(id: string): Promise<{ scan: SavedScan; file?: Blob } | null> {
+export async function getScan(id: string): Promise<{ scan: SavedScan; file?: Blob; pages: Record<number, PageSnap> } | null> {
   const db = await openDb();
   const tx = db.transaction(['scans', 'scanFiles']);
-  const [scan, file] = await Promise.all([promisify(tx.objectStore('scans').get(id)), promisify(tx.objectStore('scanFiles').get(id))]);
-  return scan ? { scan: scan as SavedScan, file: file as Blob | undefined } : null;
+  const [scan, file, pages] = await Promise.all([promisify(tx.objectStore('scans').get(id)), promisify(tx.objectStore('scanFiles').get(id)), promisify(tx.objectStore('scanFiles').get(pagesKey(id)))]);
+  if (!scan) return null;
+  const rec = scan as SavedScan;
+  return { scan: rec, file: file as Blob | undefined, pages: (pages as Record<number, PageSnap> | undefined) ?? rec.pages ?? {} };
 }
 
 export async function deleteScan(id: string): Promise<void> {
@@ -304,5 +328,6 @@ export async function deleteScan(id: string): Promise<void> {
   const tx = db.transaction(['scans', 'scanFiles'], 'readwrite');
   tx.objectStore('scans').delete(id);
   tx.objectStore('scanFiles').delete(id);
+  tx.objectStore('scanFiles').delete(pagesKey(id));
   await txDone(tx);
 }

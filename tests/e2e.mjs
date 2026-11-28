@@ -907,6 +907,17 @@ await shot('09-mined');
   const backTo = await page.$eval('[data-testid=search-input]', (e) => e.value);
   check(opened.startsWith('海') && backTo === '<さんずい,9>', `a listed word opens its entry, and the pattern is one tap back (${opened} ← ${backTo})`);
   await page.fill('[data-testid=search-input]', '');
+  // The word list can be rebuilt from the dictionaries that are switched on; storage can be cleaned on request
+  await tab('Settings');
+  await page.click('[data-testid=rebuild-headwords]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=advanced-settings]')?.textContent.includes('your dictionaries'), null, { timeout: 60_000 }).catch(() => {});
+  const own = await page.$eval('[data-testid=advanced-settings]', (e) => e.textContent);
+  await page.click('[data-testid=clean-dictionaries]');
+  const cleaned = await page.waitForSelector('.toast-ok', { timeout: 60_000 }).then((t) => t.textContent(), () => '');
+  const sideways = await page.evaluate(() => { const p = document.querySelector('.page'); p.scrollLeft = 200; return p.scrollLeft; });
+  await tab('Capture');
+  check(/your dictionaries \([\d,.\s]+ words\)/.test(own) && /Nothing to clean|Cleaned/.test(cleaned), `the pattern-search word list is rebuilt from the user's dictionaries; storage clean-up runs (${(/\([^)]*words\)/.exec(own) ?? [''])[0]}; ${cleaned})`);
+  check(sideways === 0, `the Settings page cannot be pulled sideways (${sideways})`);
 }
 
 // 16. Handwriting: draw the character when it isn't among the OCR's candidates

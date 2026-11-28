@@ -345,6 +345,7 @@ export function rebuild() {
   });
   if (phase === 'done' && !lines.length && !s.busy) showToast('No text found', 'info');
   if (phase === 'done' && s.doc) void prefetchPdf(s.doc.page + 1);
+  if (phase === 'done' && lines.length) void keepReading();
 }
 
 // --- PDFs ---------------------------------------------------------------------------------
@@ -945,10 +946,10 @@ export async function saveCurrentScan(name?: string): Promise<SavedScan> {
   const old = savedScans.value.find((x) => x.id === s.ref);
   const base = { id: s.ref, created: old?.created ?? Date.now(), opened: Date.now() };
   const json = (v: unknown) => new Blob([JSON.stringify(v)]).size;
-  let rec: SavedScan, file: Blob | undefined;
+  let rec: SavedScan, file: Blob | undefined, saved: Record<number, PageSnap> = {};
   if (!s.canvas) {
     const text = s.text.join('');
-    rec = { ...base, name: s.source || text.slice(0, 24), kind: 'text', size: new Blob([text]).size, page: 1, pageCount: 1, pages: {}, text };
+    rec = { ...base, name: s.source || text.slice(0, 24), kind: 'text', size: new Blob([text]).size, page: 1, pageCount: 1, text };
   } else {
     const thumb = (() => {
       const k = 160 / Math.max(s.canvas.width, s.canvas.height);
@@ -962,34 +963,64 @@ export async function saveCurrentScan(name?: string): Promise<SavedScan> {
       for (const [n, st] of pdfPages) if (read(st.page)) pages[n] = snapOf(st.page, st.scan);
       if (read(page)) pages[s.doc.page] = snapOf(page, s);
       file = pdf.file;
-      rec = { ...base, name: pdf.name, kind: 'pdf', size: file.size + json(pages), thumb, page: s.doc.page, pageCount: s.doc.pages, pages };
+      rec = { ...base, name: pdf.name, kind: 'pdf', size: file.size + json(pages), thumb, page: s.doc.page, pageCount: s.doc.pages };
+      saved = pages;
       pdf.snaps = new Map(Object.entries(pages).map(([k, v]) => [Number(k), v]));
     } else {
       const pages: Record<number, PageSnap> = read(page) ? { 1: snapOf(page, s) } : {};
       file = await new Promise<Blob>((res, rej) => s.canvas!.toBlob((b) => (b ? res(b) : rej(new Error('Could not encode the photo'))), 'image/jpeg', 0.9));
-      rec = { ...base, name: s.source || new Date().toLocaleString(), kind: 'image', size: file.size + json(pages), thumb, page: 1, pageCount: 1, pages };
+      rec = { ...base, name: s.source || new Date().toLocaleString(), kind: 'image', size: file.size + json(pages), thumb, page: 1, pageCount: 1 };
+      saved = pages;
     }
   }
   if (name?.trim()) rec.name = name.trim();
   else if (old) rec.name = old.name; // keeps a name given earlier
-  await putScan(rec, file);
+  await putScan(rec, file, saved);
   await refreshSavedScans();
   return rec;
+}
+
+const keptReadings = new Set<string>();
+/**
+ * A saved scan keeps what is read after it was saved too: a page still being read when Save was
+ * pressed, or a PDF page turned to later. Without this such a page would be read again every
+ * time the scan is opened.
+ */
+async function keepReading() {
+  const s = scan.value;
+  if (!s?.canvas || !read(page) || page.error) return;
+  const rec = savedScans.value.find((x) => x.id === s.ref);
+  const n = s.doc?.page ?? 1;
+  const key = `${s.ref}:${n}`;
+  if (!rec || rec.readPages?.includes(n) || keptReadings.has(key)) return;
+  keptReadings.add(key);
+  const snap = snapOf(page, s);
+  if (!snap.lines.length) return;
+  try {
+    const got = await getScan(s.ref);
+    if (!got) return;
+    if (pdf?.ref === s.ref) pdf.snaps.set(n, snap);
+    await putScan({ ...got.scan, size: got.scan.size + new Blob([JSON.stringify(snap)]).size }, undefined, { ...got.pages, [n]: snap });
+    void refreshSavedScans();
+  } catch (e) {
+    keptReadings.delete(key);
+    console.warn('saved scan', e);
+  }
 }
 
 /** Opens a saved scan (at `pageNo` of a PDF when given), without reading it again. */
 export async function openSavedScan(id: string, pageNo?: number) {
   const got = await getScan(id);
   if (!got) throw new Error('This scan is no longer saved');
-  const { scan: rec, file } = got;
+  const { scan: rec, file, pages } = got;
   await putScan({ ...rec, opened: Date.now() });
   void refreshSavedScans();
   if (rec.kind === 'text') { openText(rec.text ?? '', rec.name, rec.id); autoLookup.value = false; return; }
   if (!file) throw new Error('The saved file is missing');
   if (rec.kind === 'pdf') {
-    await openPdfFile(file, rec.name, { ref: rec.id, snaps: new Map(Object.entries(rec.pages).map(([k, v]) => [Number(k), v])), page: pageNo ?? rec.page });
+    await openPdfFile(file, rec.name, { ref: rec.id, snaps: new Map(Object.entries(pages).map(([k, v]) => [Number(k), v])), page: pageNo ?? rec.page });
   } else {
-    await openImage(file, rec.name, { ref: rec.id, snap: rec.pages[1] });
+    await openImage(file, rec.name, { ref: rec.id, snap: pages[1] });
   }
 }
 

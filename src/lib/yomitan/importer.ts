@@ -1,7 +1,7 @@
 // Imports Yomitan dictionary .zip files (index.json + term/kanji/meta/tag banks + media)
 // into IndexedDB, the same way Yomitan does.
 import { unzipSync } from 'fflate';
-import { openDb, promisify, txDone } from '../db';
+import { getMeta, openDb, promisify, setMeta, txDone } from '../db';
 import type { DictionaryIndex, DictionaryRecord, GlossaryItem, YKanji, YKanjiMeta, YTag, YTerm, YTermMeta } from './types';
 
 export type ImportProgress = (stage: string, done: number, total: number) => void;
@@ -80,6 +80,91 @@ async function putAll(storeName: string, records: unknown[], onBatch?: (n: numbe
   }
 }
 
+// --- Imports that were cut short -----------------------------------------------------------------
+
+const JOURNAL = 'importing';
+/** Imports running in this session (their rows are not leftovers). */
+const active = new Set<string>();
+const journal = async (): Promise<string[]> => (await getMeta<string[]>(JOURNAL)) ?? [];
+const setJournal = (titles: string[]) => setMeta(JOURNAL, titles);
+const ROW_STORES = ['yterms', 'ytermMeta', 'ykanji', 'ykanjiMeta', 'ytags', 'media'] as const;
+
+/** Titles that have rows in a store, whether or not a dictionary is listed for them. */
+async function titlesIn(store: string): Promise<string[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const out: string[] = [];
+    const req = db.transaction(store).objectStore(store).index('dict').openKeyCursor(null, 'nextunique');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { const c = req.result; if (!c) { resolve(out); return; } out.push(String(c.key)); c.continue(); };
+  });
+}
+
+/**
+ * Clears away an import that was cut short (the app was closed, or it crashed, while a dictionary
+ * was being written): its rows belong to no listed dictionary and only take space. Cheap: it
+ * reads the note imports leave while they run, nothing else. Returns the titles to import again.
+ */
+export async function recoverInterruptedImports(): Promise<string[]> {
+  const noted = (await journal()).filter((t) => !active.has(t));
+  if (!noted.length) return [];
+  const known = new Set((await listDictionaries()).map((d) => d.title));
+  const removed: string[] = [];
+  for (const t of noted) {
+    // Noted but listed: it finished, and only the note was left behind.
+    if (!known.has(t)) { await deleteDictionary(t); removed.push(t); }
+  }
+  await setJournal((await journal()).filter((t) => active.has(t)));
+  return removed;
+}
+
+/**
+ * A thorough clean-up of dictionary storage, run on request (it scans every table, which takes
+ * a while with big dictionaries):
+ *  - rows left by imports that never finished and left no note (versions before notes existed);
+ *  - rows doubled up under a listed dictionary by importing it again over such leftovers: the
+ *    surplus, which is the older rows, is removed.
+ */
+export async function cleanDictionaryStorage(onProgress?: (label: string) => void): Promise<{ removed: string[]; repaired: string[] }> {
+  const db = await openDb();
+  const listed = await listDictionaries();
+  const known = new Set(listed.map((d) => d.title));
+  const stray = new Set<string>();
+  for (const store of ROW_STORES) {
+    onProgress?.(`Checking ${store}`);
+    for (const t of await titlesIn(store)) if (!known.has(t) && !active.has(t)) stray.add(t);
+  }
+  const removed: string[] = [];
+  for (const t of stray) {
+    onProgress?.(`Removing ${t}`);
+    await deleteDictionary(t);
+    removed.push(t);
+  }
+  const repaired: string[] = [];
+  const counted: [string, keyof DictionaryRecord['counts']][] = [['yterms', 'terms'], ['ytermMeta', 'termMeta'], ['ykanji', 'kanji'], ['ykanjiMeta', 'kanjiMeta']];
+  for (const d of listed) {
+    if (active.has(d.title)) continue;
+    onProgress?.(`Checking ${d.title}`);
+    for (const [store, field] of counted) {
+      const have = await promisify(db.transaction(store).objectStore(store).index('dict').count(IDBKeyRange.only(d.title)));
+      let surplus = have - (d.counts?.[field] ?? have);
+      if (surplus <= 0) continue;
+      if (!repaired.includes(d.title)) repaired.push(d.title);
+      // The leftovers were written first, so they are the rows with the lowest ids.
+      while (surplus > 0) {
+        const tx = db.transaction(store, 'readwrite');
+        const keys = await promisify(tx.objectStore(store).index('dict').getAllKeys(IDBKeyRange.only(d.title), Math.min(surplus, 5000)));
+        for (const k of keys) tx.objectStore(store).delete(k);
+        await txDone(tx);
+        if (!keys.length) break;
+        surplus -= keys.length;
+        await yieldToUi();
+      }
+    }
+  }
+  return { removed, repaired };
+}
+
 export async function listDictionaries(): Promise<DictionaryRecord[]> {
   const db = await openDb();
   return (await promisify(db.transaction('dictionaries').objectStore('dictionaries').getAll())) as DictionaryRecord[];
@@ -88,22 +173,68 @@ export async function listDictionaries(): Promise<DictionaryRecord[]> {
 export async function deleteDictionary(title: string, onProgress?: ImportProgress): Promise<void> {
   const db = await openDb();
   const stores = ['yterms', 'ytermMeta', 'ykanji', 'ykanjiMeta', 'ytags', 'media'];
-  for (const [i, name] of stores.entries()) {
-    onProgress?.(`Removing ${title}`, i, stores.length);
-    // Delete in chunks so huge dictionaries don't create one giant transaction.
+  onProgress?.(`Removing ${title}`, 0, 0);
+  // Row counts first, so progress can be shown as rows removed out of all of them.
+  const totals = await Promise.all(stores.map((name) => promisify(db.transaction(name).objectStore(name).index('dict').count(IDBKeyRange.only(title)))));
+  const total = totals.reduce((a, b) => a + b, 0);
+  let removed = 0;
+  onProgress?.(`Removing ${title}`, 0, total);
+  for (const name of stores) {
+    // In chunks, so a huge dictionary isn't one giant transaction and progress keeps moving.
     for (;;) {
       const tx = db.transaction(name, 'readwrite');
-      const index = tx.objectStore(name).index('dict');
-      const keys = await promisify(index.getAllKeys(IDBKeyRange.only(title), 5000));
-      for (const k of keys) tx.objectStore(name).delete(k);
+      const store = tx.objectStore(name);
+      const keys = await promisify(store.index('dict').getAllKeys(IDBKeyRange.only(title), 20000));
+      // A dictionary's rows were written one after another, so their ids are normally one run:
+      // such a run is removed in a single step instead of row by row.
+      const first = keys[0], last = keys[keys.length - 1];
+      if (keys.length > 1 && typeof first === 'number' && typeof last === 'number' && last - first === keys.length - 1) store.delete(IDBKeyRange.bound(first, last));
+      else for (const k of keys) store.delete(k);
       await txDone(tx);
-      if (keys.length < 5000) break;
+      removed += keys.length;
+      onProgress?.(`Removing ${title}`, removed, total);
+      if (keys.length < 20000) break;
       await yieldToUi();
     }
   }
-  const tx = db.transaction('dictionaries', 'readwrite');
+  const tx = db.transaction(['dictionaries', 'meta'], 'readwrite');
   tx.objectStore('dictionaries').delete(title);
+  tx.objectStore('meta').delete(HEADWORDS + title);
   await txDone(tx);
+}
+
+// --- Headwords of each dictionary (for pattern search) -------------------------------------------
+
+const HEADWORDS = 'headwords:';
+
+/**
+ * Every headword and reading of an imported dictionary, one per line. Kept from the import;
+ * for a dictionary imported before that was done, read from its rows once and kept from then on.
+ */
+export async function dictionaryHeadwords(title: string, onProgress?: (done: number, total: number) => void): Promise<string> {
+  const kept = await getMeta<string>(HEADWORDS + title);
+  if (kept !== undefined) return kept;
+  const db = await openDb();
+  const edge = (dir: IDBCursorDirection) => new Promise<number | null>((resolve, reject) => {
+    const req = db.transaction('yterms').objectStore('yterms').index('dict').openKeyCursor(IDBKeyRange.only(title), dir);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result ? Number(req.result.primaryKey) : null);
+  });
+  const [lo, hi] = [await edge('next'), await edge('prev')];
+  const words = new Set<string>();
+  if (lo !== null && hi !== null) {
+    for (let from = lo; from <= hi; ) {
+      const rows = (await promisify(db.transaction('yterms').objectStore('yterms').getAll(IDBKeyRange.bound(from, hi), 2000))) as YTerm[];
+      if (!rows.length) break;
+      for (const t of rows) if (t.dict === title) { if (t.expression) words.add(t.expression); if (t.reading) words.add(t.reading); }
+      from = Number(rows[rows.length - 1].id) + 1;
+      onProgress?.(from - lo, hi - lo + 1);
+      await yieldToUi();
+    }
+  }
+  const text = [...words].filter((w) => !w.includes('\n')).join('\n');
+  await setMeta(HEADWORDS + title, text);
+  return text;
 }
 
 /** Imports one Yomitan dictionary archive. Replaces an installed dictionary with the same title. */
@@ -127,8 +258,28 @@ export async function importYomitanDictionary(file: Blob, onProgress: ImportProg
   }
   const dict = index.title;
 
-  const existing = await listDictionaries();
-  if (existing.some((d) => d.title === dict)) await deleteDictionary(dict, onProgress);
+  // Whatever is stored under this title goes first: an installed copy, or rows left by an import
+  // that never finished (those have no entry in the list, but would double up with the new ones).
+  await deleteDictionary(dict, onProgress);
+  // The title is noted while its rows are being written: if the app is closed before the end,
+  // the next start finds the note and clears the half-imported rows away.
+  active.add(dict);
+  await setJournal([...(await journal()).filter((t) => t !== dict), dict]);
+  try {
+    return await writeDictionary(dict, version, index, indexName, prefix, names, zip, onProgress);
+  } finally {
+    active.delete(dict);
+    // Reached on success and on failure alike. After a failure the rows are removed here; if the
+    // app is closed instead, the note is still there for the next start.
+    const done = (await listDictionaries()).some((d) => d.title === dict);
+    if (!done) await deleteDictionary(dict).catch(() => {});
+    await setJournal((await journal()).filter((t) => t !== dict));
+  }
+}
+
+async function writeDictionary(
+  dict: string, version: number, index: DictionaryIndex, indexName: string, prefix: string, names: string[], zip: Uint8Array, onProgress: ImportProgress,
+): Promise<DictionaryRecord> {
 
   const banks = names
     .filter((n) => n.startsWith(prefix))
@@ -137,6 +288,7 @@ export async function importYomitanDictionary(file: Blob, onProgress: ImportProg
     .sort((a, b) => a.m[1].localeCompare(b.m[1]) || Number(a.m[2]) - Number(b.m[2]));
 
   const counts = { terms: 0, termMeta: 0, kanji: 0, kanjiMeta: 0, tags: 0, media: 0 };
+  const headwords = new Set<string>();
   const kinds = new Set<string>();
 
   // Tags from index.json (format 1)
@@ -153,7 +305,9 @@ export async function importYomitanDictionary(file: Blob, onProgress: ImportProg
     const rows = readJson<unknown[][]>(zip, bank.name);
     if (!Array.isArray(rows)) continue;
     if (kind === 'term_bank') {
-      await putAll('yterms', rows.map((r) => convertTermRow(r, dict, version)));
+      const terms = rows.map((r) => convertTermRow(r, dict, version));
+      for (const t of terms) { if (t.expression) headwords.add(t.expression); if (t.reading) headwords.add(t.reading); }
+      await putAll('yterms', terms);
       counts.terms += rows.length;
       kinds.add('terms');
     } else if (kind === 'term_meta_bank') {
@@ -199,6 +353,7 @@ export async function importYomitanDictionary(file: Blob, onProgress: ImportProg
   const tx = db.transaction('dictionaries', 'readwrite');
   tx.objectStore('dictionaries').put(record);
   await txDone(tx);
+  if (headwords.size) await setMeta(HEADWORDS + dict, [...headwords].filter((w) => !w.includes('\n')).join('\n'));
   onProgress(`Imported ${dict}`, 1, 1);
   return record;
 }

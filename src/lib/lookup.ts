@@ -93,9 +93,11 @@ export function scanWindow(text: string[], start: number, maxLen = 20, crossSoft
  * word starts along with its results.
  */
 export async function findAround(
-  text: string[], index: number, look: (start: number) => Promise<TermResult[]>, crossSoftBreaks = false, maxBack = 6,
+  text: string[], index: number, look: (start: number) => Promise<TermResult[]>, crossSoftBreaks = false, maxBack = 4,
+  /** The lookup at `index` itself, when the caller already has it. */
+  known?: TermResult[],
 ): Promise<{ index: number; results: TermResult[] }> {
-  const forward = await look(index);
+  const forward = known ?? (await look(index));
   let best = { index, results: forward, length: forward[0]?.length ?? 0 };
   if (best.length > 1) return best;
   const starts: number[] = [];

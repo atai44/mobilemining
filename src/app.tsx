@@ -1,5 +1,6 @@
 import { useEffect } from 'preact/hooks';
-import { view, toast, refreshDicts, scan, lookupPanel, immersive, type View } from './store';
+import { view, toast, refreshDicts, scan, lookupPanel, immersive, showToast, type View } from './store';
+import { recoverInterruptedImports } from './lib/yomitan/importer';
 import { refreshDictionaries } from './dictionaries';
 import { closeLookupPanel, isNative, pendingLookup } from './lib/native';
 import { openText } from './scanActions';
@@ -19,6 +20,13 @@ export function App() {
   useEffect(() => {
     refreshDicts();
     refreshDictionaries().catch((e) => console.error(e));
+    // An import cut short last time (the app was closed mid-way) left rows behind: clear them.
+    // A few seconds in, so starting up never waits for it.
+    const recover = setTimeout(() => {
+      recoverInterruptedImports()
+        .then((removed) => { if (removed.length) { showToast(`The import of ${removed.join(', ')} was interrupted and has been cleared. Import it again in Settings.`, 'error'); void refreshDictionaries(); } })
+        .catch((e) => console.error(e));
+    }, 4000);
     // Persisted storage keeps the dictionary from being evicted on mobile browsers.
     navigator.storage?.persist?.().catch(() => {});
     // Text handed over from elsewhere: selected in another app (Android), or ?text=… (web share target).

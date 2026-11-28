@@ -9,7 +9,7 @@ import {
 import type { LaidOutLine } from '../lib/ocr/layout';
 import { inArea } from '../lib/areas';
 import type { TermResult } from '../lib/lookup';
-import { lookupAround } from '../dictionaries';
+import { lookupAround, lookupAt as dictLookup } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
@@ -94,6 +94,7 @@ export function ScanView() {
   const popupIndex = popup ? (popup.pos ? indexOf(s, popup.pos) : popup.index) : -1;
   const livePopup = popup && popupIndex >= 0 && s.text[popupIndex] !== undefined ? popup : null;
 
+  const tapSeq = useRef(0);
   const lookupAt = async (tapped: number, anchor: DOMRect) => {
     try {
       const cur = scan.value!;
@@ -108,8 +109,17 @@ export function ScanView() {
         else if (word(other)) index = other;
         else return;
       }
-      // The word may start before the tapped character (its later part was tapped).
-      const found = await lookupAround(cur.text, index);
+      // The entry for what was tapped is shown at once.
+      const seq = ++tapSeq.current;
+      const forward = await dictLookup(cur.text, index);
+      if (tapSeq.current !== seq) return;
+      setPopup({ pos: locate(cur, index), index, results: forward, anchor, tapOffset: 0 });
+      // When that is at most one character, the tap may have been on the later part of a word
+      // (図書|館, 食べ|て): the characters before it are tried too, and the longer word takes over.
+      // Done after showing the first answer, so an ordinary tap never waits for it.
+      if ((forward[0]?.length ?? 0) > 1) return;
+      const found = await lookupAround(cur.text, index, forward);
+      if (tapSeq.current !== seq || found.index === index) return;
       setPopup({ pos: locate(cur, found.index), index: found.index, results: found.results, anchor, tapOffset: index - found.index });
     } catch (e) {
       showToast(String((e as Error).message ?? e), 'error');

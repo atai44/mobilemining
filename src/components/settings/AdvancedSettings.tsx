@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { headwordStatus, rebuildHeadwords, resetHeadwords } from '../../dictionaries';
+import { headwordStatus, rebuildHeadwords, refreshDictionaries, resetHeadwords } from '../../dictionaries';
+import { cleanDictionaryStorage } from '../../lib/yomitan/importer';
 import { settings, showToast, updateSettings } from '../../store';
 
 /** Settings few people need. */
@@ -12,7 +13,7 @@ export function AdvancedSettings() {
   const rebuild = async () => {
     setBusy('Reading dictionaries…');
     try {
-      const n = await rebuildHeadwords((found) => setBusy(`${found.toLocaleString()} more words…`));
+      const n = await rebuildHeadwords((label) => setBusy(`${label}…`));
       showToast(`${n.toLocaleString()} words`, 'ok');
     } catch (e) {
       showToast(String((e as Error).message ?? e), 'error');
@@ -37,11 +38,34 @@ export function AdvancedSettings() {
         <span>Pattern search word list</span>
         <p class="muted small">
           Searches such as <code>*通*</code> or <code>&lt;氵&gt;</code> look through {status?.own ? `your dictionaries (${status.count?.toLocaleString()} words)` : 'the built-in dictionary'}.
-          Rebuild after adding or removing dictionaries.
+          Only dictionaries that are switched on are used. Rebuild after changing them.
         </p>
         <div class="row wrap">
           <button class="button" disabled={busy !== null} onClick={rebuild} data-testid="rebuild-headwords">{busy ?? 'Rebuild from my dictionaries'}</button>
           {status?.own && <button class="button" disabled={busy !== null} onClick={async () => { await resetHeadwords(); void refresh(); }}>Use built-in</button>}
+        </div>
+      </div>
+      <div class="field">
+        <span>Dictionary storage</span>
+        <p class="muted small">Removes what interrupted dictionary imports left behind. Goes through every dictionary, which takes a while with big ones.</p>
+        <div class="row wrap">
+          <button
+            class="button" disabled={busy !== null} data-testid="clean-dictionaries"
+            onClick={async () => {
+              setBusy('Checking…');
+              try {
+                const r = await cleanDictionaryStorage((label) => setBusy(`${label}…`));
+                await refreshDictionaries();
+                showToast(r.removed.length || r.repaired.length ? `Cleaned: ${[...r.removed, ...r.repaired].join(', ')}` : 'Nothing to clean', 'ok');
+              } catch (e) {
+                showToast(String((e as Error).message ?? e), 'error');
+              } finally {
+                setBusy(null);
+              }
+            }}
+          >
+            Clean up
+          </button>
         </div>
       </div>
     </section>
