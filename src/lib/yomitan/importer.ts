@@ -83,6 +83,7 @@ async function putAll(storeName: string, records: unknown[], onBatch?: (n: numbe
 // --- Imports that were cut short -----------------------------------------------------------------
 
 const JOURNAL = 'importing';
+const REPAIRED = 'importsRepaired';
 /** Imports running in this session (their rows are not leftovers). */
 const active = new Set<string>();
 const journal = async (): Promise<string[]> => (await getMeta<string[]>(JOURNAL)) ?? [];
@@ -126,6 +127,9 @@ export async function recoverInterruptedImports(): Promise<{ removed: string[]; 
   if ((await journal()).some((t) => !active.has(t))) await setJournal((await journal()).filter((t) => active.has(t)));
 
   const repaired: string[] = [];
+  // Doubled rows could only come from versions before imports cleared leftovers first: looked for
+  // once (counting the rows of big dictionaries takes a while), not at every start.
+  if (await getMeta<boolean>(REPAIRED)) return { removed, repaired };
   const counted: [string, keyof DictionaryRecord['counts']][] = [['yterms', 'terms'], ['ytermMeta', 'termMeta'], ['ykanji', 'kanji'], ['ykanjiMeta', 'kanjiMeta']];
   for (const d of listed) {
     if (active.has(d.title)) continue;
@@ -146,6 +150,7 @@ export async function recoverInterruptedImports(): Promise<{ removed: string[]; 
       }
     }
   }
+  await setMeta(REPAIRED, true);
   return { removed, repaired };
 }
 
@@ -157,22 +162,68 @@ export async function listDictionaries(): Promise<DictionaryRecord[]> {
 export async function deleteDictionary(title: string, onProgress?: ImportProgress): Promise<void> {
   const db = await openDb();
   const stores = ['yterms', 'ytermMeta', 'ykanji', 'ykanjiMeta', 'ytags', 'media'];
-  for (const [i, name] of stores.entries()) {
-    onProgress?.(`Removing ${title}`, i, stores.length);
-    // Delete in chunks so huge dictionaries don't create one giant transaction.
+  onProgress?.(`Removing ${title}`, 0, 0);
+  // Row counts first, so progress can be shown as rows removed out of all of them.
+  const totals = await Promise.all(stores.map((name) => promisify(db.transaction(name).objectStore(name).index('dict').count(IDBKeyRange.only(title)))));
+  const total = totals.reduce((a, b) => a + b, 0);
+  let removed = 0;
+  onProgress?.(`Removing ${title}`, 0, total);
+  for (const name of stores) {
+    // In chunks, so a huge dictionary isn't one giant transaction and progress keeps moving.
     for (;;) {
       const tx = db.transaction(name, 'readwrite');
-      const index = tx.objectStore(name).index('dict');
-      const keys = await promisify(index.getAllKeys(IDBKeyRange.only(title), 5000));
-      for (const k of keys) tx.objectStore(name).delete(k);
+      const store = tx.objectStore(name);
+      const keys = await promisify(store.index('dict').getAllKeys(IDBKeyRange.only(title), 20000));
+      // A dictionary's rows were written one after another, so their ids are normally one run:
+      // such a run is removed in a single step instead of row by row.
+      const first = keys[0], last = keys[keys.length - 1];
+      if (keys.length > 1 && typeof first === 'number' && typeof last === 'number' && last - first === keys.length - 1) store.delete(IDBKeyRange.bound(first, last));
+      else for (const k of keys) store.delete(k);
       await txDone(tx);
-      if (keys.length < 5000) break;
+      removed += keys.length;
+      onProgress?.(`Removing ${title}`, removed, total);
+      if (keys.length < 20000) break;
       await yieldToUi();
     }
   }
-  const tx = db.transaction('dictionaries', 'readwrite');
+  const tx = db.transaction(['dictionaries', 'meta'], 'readwrite');
   tx.objectStore('dictionaries').delete(title);
+  tx.objectStore('meta').delete(HEADWORDS + title);
   await txDone(tx);
+}
+
+// --- Headwords of each dictionary (for pattern search) -------------------------------------------
+
+const HEADWORDS = 'headwords:';
+
+/**
+ * Every headword and reading of an imported dictionary, one per line. Kept from the import;
+ * for a dictionary imported before that was done, read from its rows once and kept from then on.
+ */
+export async function dictionaryHeadwords(title: string, onProgress?: (done: number, total: number) => void): Promise<string> {
+  const kept = await getMeta<string>(HEADWORDS + title);
+  if (kept !== undefined) return kept;
+  const db = await openDb();
+  const edge = (dir: IDBCursorDirection) => new Promise<number | null>((resolve, reject) => {
+    const req = db.transaction('yterms').objectStore('yterms').index('dict').openKeyCursor(IDBKeyRange.only(title), dir);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result ? Number(req.result.primaryKey) : null);
+  });
+  const [lo, hi] = [await edge('next'), await edge('prev')];
+  const words = new Set<string>();
+  if (lo !== null && hi !== null) {
+    for (let from = lo; from <= hi; ) {
+      const rows = (await promisify(db.transaction('yterms').objectStore('yterms').getAll(IDBKeyRange.bound(from, hi), 2000))) as YTerm[];
+      if (!rows.length) break;
+      for (const t of rows) if (t.dict === title) { if (t.expression) words.add(t.expression); if (t.reading) words.add(t.reading); }
+      from = Number(rows[rows.length - 1].id) + 1;
+      onProgress?.(from - lo, hi - lo + 1);
+      await yieldToUi();
+    }
+  }
+  const text = [...words].filter((w) => !w.includes('\n')).join('\n');
+  await setMeta(HEADWORDS + title, text);
+  return text;
 }
 
 /** Imports one Yomitan dictionary archive. Replaces an installed dictionary with the same title. */
@@ -226,6 +277,7 @@ async function writeDictionary(
     .sort((a, b) => a.m[1].localeCompare(b.m[1]) || Number(a.m[2]) - Number(b.m[2]));
 
   const counts = { terms: 0, termMeta: 0, kanji: 0, kanjiMeta: 0, tags: 0, media: 0 };
+  const headwords = new Set<string>();
   const kinds = new Set<string>();
 
   // Tags from index.json (format 1)
@@ -242,7 +294,9 @@ async function writeDictionary(
     const rows = readJson<unknown[][]>(zip, bank.name);
     if (!Array.isArray(rows)) continue;
     if (kind === 'term_bank') {
-      await putAll('yterms', rows.map((r) => convertTermRow(r, dict, version)));
+      const terms = rows.map((r) => convertTermRow(r, dict, version));
+      for (const t of terms) { if (t.expression) headwords.add(t.expression); if (t.reading) headwords.add(t.reading); }
+      await putAll('yterms', terms);
       counts.terms += rows.length;
       kinds.add('terms');
     } else if (kind === 'term_meta_bank') {
@@ -288,6 +342,7 @@ async function writeDictionary(
   const tx = db.transaction('dictionaries', 'readwrite');
   tx.objectStore('dictionaries').put(record);
   await txDone(tx);
+  if (headwords.size) await setMeta(HEADWORDS + dict, [...headwords].filter((w) => !w.includes('\n')).join('\n'));
   onProgress(`Imported ${dict}`, 1, 1);
   return record;
 }

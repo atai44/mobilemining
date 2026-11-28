@@ -2,7 +2,7 @@
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
 import { getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
-import { importYomitanDictionary } from './lib/yomitan/importer';
+import { dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, findAround, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
@@ -112,30 +112,20 @@ export async function headwordStatus(): Promise<{ own: boolean; count: number | 
 }
 
 /**
- * Builds the word list for pattern search from every installed dictionary: the built-in list
- * (commonest first), then the headwords and readings only the imported dictionaries have.
+ * Builds the word list for pattern search: the built-in list (commonest first), then the
+ * headwords and readings that only the switched-on imported dictionaries have.
  */
-export async function rebuildHeadwords(onProgress: (found: number) => void): Promise<number> {
+export async function rebuildHeadwords(onProgress: (label: string) => void): Promise<number> {
   const base = (await fetchDict('headwords.txt').then((r) => r.text())).split('\n');
   const seen = new Set(base);
   const extra: string[] = [];
-  const db = await openDb();
-  for (const index of ['expression', 'reading']) {
-    await new Promise<void>((resolve, reject) => {
-      const req = db.transaction('yterms').objectStore('yterms').index(index).openKeyCursor(null, 'nextunique');
-      req.onerror = () => reject(req.error);
-      req.onsuccess = () => {
-        const cur = req.result;
-        if (!cur) { resolve(); return; }
-        const w = String(cur.key);
-        if (w && !w.includes('\n') && !seen.has(w)) {
-          seen.add(w);
-          extra.push(w);
-          if (extra.length % 5000 === 0) onProgress(extra.length);
-        }
-        cur.continue();
-      };
-    });
+  // Only the dictionaries that are switched on, in the order they are listed.
+  const enabled = enabledDictionaries();
+  const mine = settings.value.dictionaries.map((d) => installedDictionaries.value.find((x) => x.title === d.name)).filter((d): d is DictionaryRecord => !!d && enabled.has(d.title) && d.counts.terms > 0);
+  for (const d of mine) {
+    onProgress(d.title);
+    const text = await dictionaryHeadwords(d.title, (done, total) => onProgress(`${d.title} ${Math.round((done / Math.max(1, total)) * 100)}%`));
+    for (const w of text.split('\n')) if (w && !seen.has(w)) { seen.add(w); extra.push(w); }
   }
   extra.sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
   await setMeta(HEADWORDS_KEY, [...base, ...extra].join('\n'));

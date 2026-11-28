@@ -907,6 +907,13 @@ await shot('09-mined');
   const backTo = await page.$eval('[data-testid=search-input]', (e) => e.value);
   check(opened.startsWith('海') && backTo === '<さんずい,9>', `a listed word opens its entry, and the pattern is one tap back (${opened} ← ${backTo})`);
   await page.fill('[data-testid=search-input]', '');
+  // The word list can be rebuilt from the dictionaries that are switched on: their words are then found too
+  await tab('Settings');
+  await page.click('[data-testid=rebuild-headwords]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=advanced-settings]')?.textContent.includes('your dictionaries'), null, { timeout: 60_000 }).catch(() => {});
+  const own = await page.$eval('[data-testid=advanced-settings]', (e) => e.textContent);
+  await tab('Capture');
+  check(/your dictionaries \([\d,.\s]+ words\)/.test(own), `the pattern-search word list is rebuilt from the user's dictionaries (${(/\([^)]*words\)/.exec(own) ?? [''])[0]})`);
 }
 
 // 16. Handwriting: draw the character when it isn't among the OCR's candidates
