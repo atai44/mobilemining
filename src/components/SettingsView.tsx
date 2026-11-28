@@ -83,6 +83,7 @@ export function SettingsView() {
       <AdvancedSettings />
 
       <section class="card about">
+        <p class="small muted" data-testid="app-version">MobileMining {__APP_VERSION__}</p>
         <p class="small muted">
           <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project" target="_blank" rel="noreferrer">JMdict</a>,{' '}
           <a href="https://www.edrdg.org/wiki/index.php/KANJIDIC_Project" target="_blank" rel="noreferrer">KANJIDIC2</a> © EDRDG,{' '}

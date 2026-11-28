@@ -571,3 +571,9 @@ progress { height: 6px; }
 /* Nothing on a page may be wider than the screen (a wide row would let the whole page slide sideways) */
 .page { overflow-x: hidden; }
 .field .row > input { flex: 1 1 0; min-width: 0; }
+
+/* A long deck or note-type name must not make its row (and the page) wider than the screen */
+select { max-width: 100%; min-width: 0; }
+.row > select, .row > .grow { min-width: 0; }
+.row > select.grow { flex: 1 1 0; }
+.card { min-width: 0; max-width: 100%; }

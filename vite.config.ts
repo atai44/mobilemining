@@ -67,6 +67,8 @@ self.addEventListener('fetch', (e) => {
 
 export default defineConfig({
   base: './',
+  // Shown in Settings, so it is clear which build is installed (set by the deploy workflow).
+  define: { __APP_VERSION__: JSON.stringify(process.env.MM_VERSION ?? 'dev') },
   plugins: [preact(), serviceWorker()],
   worker: { format: 'es' },
   build: {

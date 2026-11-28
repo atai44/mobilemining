@@ -42,6 +42,8 @@ jobs:
         env:
           DICT_REFRESH: ${{ steps.sources.outputs.cache-hit != 'true' && '1' || '0' }}
       - run: npm run build
+        env:
+          MM_VERSION: 1.0.${{ github.run_number }}
       # Android app: the same build wrapped with Capacitor (android/), plus the AnkiDroid plugin.
       # Published on the site as mobilemining.apk and as a GitHub Release. A failure here doesn't
       # block the site.
