@@ -174,6 +174,11 @@ describe('words split across lines, and taps on the later part of a word', () =>
     const c = await around('毎日食べなかった', 6); // っ, inside the inflection
     expect([c.index, c.results[0].expression]).toEqual([2, '食べる']);
   });
+  it('reads the words before the tap in order, so a word boundary is respected', async () => {
+    // 食べ物|食: the 食 after 食べ物 starts a new word; 物食 is not looked for
+    const a = await around('食べ物食', 3);
+    expect([a.index, a.results[0].expression]).toEqual([3, '食']);
+  });
   it('leaves a tap on the start of a word alone', async () => {
     const a = await around('毎日勉強した', 2);
     expect([a.index, a.results[0].expression]).toEqual([2, '勉強']);

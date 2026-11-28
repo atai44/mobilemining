@@ -107,13 +107,22 @@ export async function findAround(
     starts.push(j);
     i = j;
   }
+  if (!starts.length) return best;
   const back = await Promise.all(starts.map(look));
-  back.forEach((results, k) => {
-    const top = results[0];
-    if (!top) return;
-    const end = starts[k] + (top.span ?? top.length);
-    if (end > index && top.length > best.length) best = { index: starts[k], results, length: top.length };
-  });
+  // Read the stretch before the tap word by word (longest match each time), from as far back as
+  // was looked at: the word that reaches the tapped character is the one it belongs to. Reading
+  // in order keeps 今日|本 from being taken for 日本.
+  const spanAt = new Map(starts.map((s, k) => [s, back[k][0] ? (back[k][0].span ?? back[k][0].length) : 1]));
+  for (let pos = starts[starts.length - 1]; pos < index; ) {
+    const span = Math.max(1, spanAt.get(pos) ?? 1);
+    if (pos + span > index) {
+      const results = back[starts.indexOf(pos)];
+      if (results[0] && results[0].length > best.length) best = { index: pos, results, length: results[0].length };
+      break;
+    }
+    pos += span;
+    while (pos < index && text[pos] === '\n') pos++;
+  }
   return best;
 }
 

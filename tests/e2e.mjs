@@ -651,6 +651,7 @@ await page.waitForSelector('.note');
 // A card deleted in Anki is noticed (status re-checked) and can be sent again
 {
   const status = () => page.$$eval('.note .badge', (b) => b.map((x) => x.textContent).join(','));
+  await page.waitForTimeout(2000); // the check that runs by itself on opening the tab has finished
   const before = await status();
   deleted.add([...added.values()].at(-1));
   await page.click('[data-testid=resync]');
