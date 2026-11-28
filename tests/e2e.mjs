@@ -913,7 +913,7 @@ await shot('09-mined');
   await page.waitForFunction(() => document.querySelector('[data-testid=advanced-settings]')?.textContent.includes('your dictionaries'), null, { timeout: 60_000 }).catch(() => {});
   const own = await page.$eval('[data-testid=advanced-settings]', (e) => e.textContent);
   await page.click('[data-testid=clean-dictionaries]');
-  const cleaned = await page.waitForSelector('.toast-ok', { timeout: 60_000 }).then((t) => t.textContent(), () => '');
+  const cleaned = await page.waitForFunction(() => { const t = document.querySelector('.toast')?.textContent ?? ''; return /clean/i.test(t) ? t : false; }, null, { timeout: 60_000 }).then((h) => h.jsonValue(), () => '');
   const sideways = await page.evaluate(() => { const p = document.querySelector('.page'); p.scrollLeft = 200; return p.scrollLeft; });
   await tab('Capture');
   check(/your dictionaries \([\d,.\s]+ words\)/.test(own) && /Nothing to clean|Cleaned/.test(cleaned), `the pattern-search word list is rebuilt from the user's dictionaries; storage clean-up runs (${(/\([^)]*words\)/.exec(own) ?? [''])[0]}; ${cleaned})`);
