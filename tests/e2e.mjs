@@ -850,7 +850,8 @@ await shot('09-mined');
   await tab('Capture');
   await page.evaluate(() => navigator.clipboard.writeText(''));
   await page.click('[data-testid=text-button]');
-  check(await page.evaluate(() => document.activeElement?.dataset.testid === 'search-input'), 'with an empty clipboard, the search box takes the cursor');
+  const focused = await page.waitForFunction(() => document.activeElement?.dataset.testid === 'search-input', null, { timeout: 5000 }).then(() => true, () => false);
+  check(focused, 'with an empty clipboard, the search box takes the cursor');
   // A single word on the clipboard is looked up in place; romaji is read as kana
   await page.evaluate(() => navigator.clipboard.writeText('図書館'));
   await page.click('[data-testid=text-button]');
@@ -919,6 +920,7 @@ await shot('09-mined');
   await page.click('[data-testid=close-panel]');
 
   // Turn the photo four times: the fourth turn is the first one again, shown without reading
+  await toText();
   const upright = await readerText();
   await toImage();
   for (let i = 0; i < 3; i++) {
