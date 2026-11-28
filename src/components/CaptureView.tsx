@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, openImage, openPdfFile, openText, textDoc } from '../scanActions';
-import { lookupAt } from '../dictionaries';
+import { lookupAt, patternSearch } from '../dictionaries';
+import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
 import { Popup } from './Popup';
@@ -72,20 +73,29 @@ export function CaptureView() {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ query: string; doc: Scan; results: TermResult[] } | null>(null);
   const [mine, setMine] = useState<TermResult | null>(null);
+  // A pattern (*通*, <氵>…) lists the words it matches; tapping one looks it up, and the pattern
+  // stays one tap away.
+  const [listed, setListed] = useState<{ query: string; matches: string[]; more: boolean; error?: string } | null>(null);
+  const [fromPattern, setFromPattern] = useState('');
 
   // Search as you type: the dictionary answers under the box (after a short pause in typing).
   useEffect(() => {
     const q = query.trim();
-    if (!q) { setFound(null); return; }
+    if (!q) { setFound(null); setListed(null); setFromPattern(''); return; }
     let stale = false;
     const t = setTimeout(async () => {
       try {
+        if (isPattern(q)) {
+          const r = await patternSearch(q).catch((e) => ({ matches: [], more: false, error: String((e as Error).message ?? e) }));
+          if (!stale) { setFound(null); setFromPattern(''); setListed({ query: q, ...r }); }
+          return;
+        }
         const r = await search(q);
-        if (!stale) setFound({ query: q, doc: r.doc, results: r.results });
+        if (!stale) { setListed(null); setFound({ query: q, doc: r.doc, results: r.results }); }
       } catch (e) {
         if (!stale) showToast(String((e as Error).message ?? e), 'error');
       }
-    }, 160);
+    }, isPattern(q) ? 350 : 160);
     return () => { stale = true; clearTimeout(t); };
   }, [query]);
 
@@ -93,6 +103,7 @@ export function CaptureView() {
   const openOrSearch = async (text: string) => {
     const t = text.trim();
     if (!t) return;
+    if (isPattern(t)) { setQuery(t); return; }
     const r = await search(t);
     if (r.whole || !JA.test(t)) setQuery(t);
     else openText(t, '');
@@ -160,6 +171,15 @@ export function CaptureView() {
         <button type="button" class="icon-button paste" onClick={pasteClipboard} title="Paste" aria-label="Paste from the clipboard" data-testid="text-button"><ClipboardIcon /></button>
       </form>
 
+      {listed && (
+        <div class="pattern-results" data-testid="pattern-results">
+          {listed.error ? <p class="error small">{listed.error}</p> : <p class="muted small">{listed.matches.length ? `${listed.matches.length}${listed.more ? '+' : ''} words` : 'No match'}</p>}
+          <div class="pattern-words" lang="ja">
+            {listed.matches.map((w) => <button key={w} class="pattern-word" onClick={() => { setFromPattern(listed.query); setQuery(w); }}>{w}</button>)}
+          </div>
+        </div>
+      )}
+      {found && fromPattern && <button class="button link" onClick={() => setQuery(fromPattern)} data-testid="pattern-back">← {fromPattern}</button>}
       {found && (
         <div class="search-results" data-testid="search-results">
           <Popup

@@ -283,6 +283,8 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
   // PDFs: scrolling on past the bottom of a page turns to the next one, past the top to the one
   // before, like one long document. (Wheel on desktop; on a touch screen, pull past the edge.)
   const [pull, setPull] = useState<{ dir: 1 | -1; ready: boolean } | null>(null);
+  /** Page number being typed (tap the page count to jump to a page). */
+  const [goto, setGoto] = useState<string | null>(null);
   const turnTo = useRef<'top' | 'bottom' | null>(null);
   const turnedAt = useRef(0);
   useEffect(() => {
@@ -461,7 +463,20 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         {s.doc && s.doc.pages > 1 && (
           <span class="pager" data-testid="pager">
             <button class="button small" disabled={s.doc.page <= 1} onClick={() => showPdfPage(s.doc!.page - 1)} aria-label="Previous page">‹</button>
-            <span class="small">{s.doc.page}/{s.doc.pages}</span>
+            {goto === null ? (
+              <button class="button small page-no" onClick={() => setGoto(String(s.doc!.page))} title="Go to page" data-testid="goto-page">{s.doc.page}/{s.doc.pages}</button>
+            ) : (
+              <form class="goto" onSubmit={(e) => { e.preventDefault(); const n = Number(goto); setGoto(null); if (Number.isFinite(n) && n >= 1) void showPdfPage(Math.round(n)); }}>
+                <input
+                  type="number" inputMode="numeric" min={1} max={s.doc.pages} value={goto} autoFocus aria-label="Page"
+                  onFocus={(e) => (e.target as HTMLInputElement).select()}
+                  onInput={(e) => setGoto((e.target as HTMLInputElement).value)}
+                  onBlur={() => setGoto(null)}
+                  data-testid="goto-input"
+                />
+                <span class="small">/{s.doc.pages}</span>
+              </form>
+            )}
             <button class="button small" disabled={s.doc.page >= s.doc.pages} onClick={() => showPdfPage(s.doc!.page + 1)} aria-label="Next page" data-testid="next-page">›</button>
           </span>
         )}

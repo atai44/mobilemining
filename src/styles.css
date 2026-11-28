@@ -518,3 +518,14 @@ progress { height: 6px; }
 
 /* On a touch screen the page is zoomed by pinching: the − / + buttons give their room to the rest */
 @media (pointer: coarse) and (max-width: 560px) { .toolbar .zoom-btn { display: none; } }
+
+/* Pattern search: the words that match, to tap */
+.pattern-results { border: 1px solid var(--border); background: var(--surface); margin: 0 0 10px; padding: 8px 10px; max-height: 55vh; overflow-y: auto; }
+.pattern-results p { margin: 0 0 6px; }
+.pattern-words { display: flex; flex-wrap: wrap; gap: 6px; }
+.pattern-word { min-height: 40px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--surface-2); font: inherit; font-size: 1.1rem; color: inherit; cursor: pointer; }
+.pattern-word:active { background: var(--border); }
+
+/* PDF: tap the page count to type a page number */
+.pager .goto { display: inline-flex; align-items: center; gap: 2px; }
+.pager .goto input { width: 4.2em; min-height: 36px; padding: 2px 4px; text-align: right; }

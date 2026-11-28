@@ -5,6 +5,8 @@
 //   kanjidic2.xml.gz -> public/dict/kanjidic.json.gz (kanji)
 //                    -> public/dict/tags.json        (JMdict entity descriptions)
 //   Kanjium accents  -> public/dict/pitch.zip       (pitch accents, as a Yomitan dictionary)
+//   KRADFILE-u       -> public/dict/kanji-parts.json (components and stroke counts, for pattern search)
+//                    -> public/dict/headwords.txt    (every headword and reading, commonest first)
 //
 // Sources are the official EDRDG files and Kanjium's pitch accent list (all CC BY-SA 4.0).
 // They are cached in .cache/.
@@ -21,6 +23,7 @@ const outDir = join(root, 'public', 'dict');
 const SOURCES = {
   jmdict: { url: 'https://www.edrdg.org/pub/Nihongo/JMdict_e.gz', file: 'JMdict_e.gz' },
   kanjidic: { url: 'https://www.edrdg.org/kanjidic/kanjidic2.xml.gz', file: 'kanjidic2.xml.gz' },
+  krad: { url: 'http://ftp.edrdg.org/pub/Nihongo/kradfile-u.gz', file: 'kradfile-u.gz' },
   pitch: { url: 'https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt', file: 'kanjium-accents.txt' },
 };
 
@@ -149,6 +152,9 @@ async function buildJmdict() {
   return { entries, tags };
 }
 
+/** Names of radicals (のぎへん → 禾), from KANJIDIC2. */
+const radNames = {};
+
 async function buildKanjidic() {
   const xml = gunzipSync(await readFile(await download(SOURCES.kanjidic))).toString('utf8');
   const out = [];
@@ -173,10 +179,55 @@ async function buildKanjidic() {
     if (j) k.j = Number(j);
     const rad = /<rad_value rad_type="classical">(\d+)<\/rad_value>/.exec(c);
     if (rad) k.rad = Number(rad[1]);
+    for (const name of all(c, 'rad_name')) radNames[name] ??= k.c;
     out.push(k);
   }
   console.log(`KANJIDIC2: ${out.length} kanji`);
   return out;
+}
+
+/**
+ * Pattern search data. Components of every kanji (KRADFILE-u, EDRDG, CC BY-SA 4.0) with its
+ * stroke count, one kanji per line as "亜7｜一口"; and names for the components.
+ */
+async function buildParts(kanji) {
+  const strokes = new Map(kanji.map((k) => [k.c, k.sc ?? 0]));
+  const lines = [];
+  for (const line of gunzipSync(await readFile(await download(SOURCES.krad))).toString('utf8').split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const [k, parts] = line.split(' : ');
+    if (!k || !parts) continue;
+    lines.push(`${k.trim()}${strokes.get(k.trim()) ?? 0}${parts.trim().split(/\s+/).join('')}`);
+  }
+  // Forms that are parts of kanji but not kanji themselves have names of their own.
+  const names = {
+    ...radNames,
+    さんずい: '氵', にんべん: '⺅', てへん: '扌', りっしんべん: '忄', くさかんむり: '⺾', しんにょう: '辶', しんにゅう: '辶',
+    けものへん: '犭', しめすへん: '礻', ころもへん: '衤', れっか: '灬', れんが: '灬', おおざと: '⻏', こざとへん: '⻖', こざと: '⻖',
+    あみがしら: '罒', おいかんむり: '⺹', ひとやね: '𠆢', りっとう: '刂', やまいだれ: '疒', まだれ: '广', がんだれ: '厂',
+    うかんむり: '宀', わかんむり: '冖', なべぶた: '亠', にすい: '冫', ぎょうにんべん: '彳', しかばね: '尸', くにがまえ: '囗',
+    いとへん: '糸', ごんべん: '言', きへん: '木', かねへん: '金', うおへん: '魚', さかなへん: '魚', つちへん: '土', おんなへん: '女',
+    くちへん: '口', にくづき: '月', つきへん: '月', めへん: '目', いしへん: '石', のぎへん: '禾', こめへん: '米', むしへん: '虫',
+    かいへん: '貝', あしへん: '足', くるまへん: '車', とりへん: '酉', しょくへん: '食', うまへん: '馬', ゆみへん: '弓', やまへん: '山',
+    おうへん: '王', たまへん: '王', たへん: '田', ひへん: '日', にちへん: '日', たけかんむり: '竹', あめかんむり: '雨', おおがい: '頁',
+    ふるとり: '隹', したごころ: '心', かわへん: '革', ほねへん: '骨', みみへん: '耳', ふねへん: '舟', うしへん: '牛', ひつじへん: '羊',
+    もんがまえ: '門', えんにょう: '廴', ぼくづくり: '攵', のぶん: '攵', さんづくり: '彡', はつがしら: '癶', とらがしら: '虍',
+  };
+  const json = JSON.stringify({ parts: lines.join('\n'), names });
+  await writeFile(join(outDir, 'kanji-parts.json'), json);
+  console.log(`Kanji parts: ${lines.length} kanji, ${Object.keys(names).length} names (${(json.length / 1e3).toFixed(0)} kB)`);
+  return { file: 'kanji-parts.json', size: Buffer.byteLength(json), count: lines.length };
+}
+
+/** Every headword and reading in JMdict, one per line, the commonest entries first. */
+async function buildHeadwords(entries) {
+  const rank = (e) => Math.min(...[...e.k, ...e.r].map((f) => f.p ?? 1000)) - ([...e.k, ...e.r].some((f) => f.c) ? 2000 : 0);
+  const seen = new Set();
+  for (const e of [...entries].sort((a, b) => rank(a) - rank(b))) for (const f of [...e.k, ...e.r]) seen.add(f.t);
+  const text = [...seen].join('\n');
+  await writeFile(join(outDir, 'headwords.txt'), text);
+  console.log(`Headwords: ${seen.size} (${(Buffer.byteLength(text) / 1e6).toFixed(1)} MB)`);
+  return { file: 'headwords.txt', size: Buffer.byteLength(text), count: seen.size };
 }
 
 /** Kanjium's "word<TAB>reading<TAB>positions" list as a Yomitan pitch dictionary (a zip). */
@@ -217,10 +268,13 @@ const kd = gzipSync(JSON.stringify({ format: 1, title: 'KANJIDIC2', version, kan
 await writeFile(join(outDir, 'kanjidic.json.gz'), kd);
 await writeFile(join(outDir, 'tags.json'), JSON.stringify(tags));
 // The pitch list is an extra: a failed download must not stop a deploy.
+// Pattern search data is an extra too.
+const parts = await buildParts(kanji).catch((e) => { console.warn(`No kanji parts: ${e.message}`); return null; });
+const headwords = await buildHeadwords(entries);
 const pitch = await buildPitch(version).catch((e) => { console.warn(`No pitch dictionary: ${e.message}`); return null; });
 await writeFile(
   join(outDir, 'manifest.json'),
-  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}) } }, null, 1),
+  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(parts ? { parts } : {}), headwords } }, null, 1),
 );
 console.log(`Wrote jmdict.json.gz (${(jm.length / 1e6).toFixed(1)} MB), kanjidic.json.gz (${(kd.length / 1e6).toFixed(1)} MB)`);
 

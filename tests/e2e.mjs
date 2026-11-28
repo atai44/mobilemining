@@ -703,6 +703,17 @@ await shot('09-mined');
   await toText();
   const h = await readerText();
   check(h.replace(/\n/g, '') === expected.join(''), `PDF page 2, horizontal (${h.replace(/\n/g, '/')})`);
+  // Go to a page by number (tap the page count), and back to a page already read by scrolling up past its top
+  await toImage();
+  await page.click('[data-testid=goto-page]');
+  await page.fill('[data-testid=goto-input]', '1');
+  await page.press('[data-testid=goto-input]', 'Enter');
+  const went = await page.waitForFunction(() => document.querySelector('[data-testid=pager]')?.innerText.includes('1/2'), null, { timeout: 5000 }).then(() => true, () => false);
+  const sc = await page.$eval('[data-testid=image-reader]', (e) => { e.scrollTop = e.scrollHeight; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await page.mouse.move(sc.x, sc.y);
+  for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); }
+  const scrolled = await page.waitForFunction(() => document.querySelector('[data-testid=pager]')?.innerText.includes('2/2'), null, { timeout: 5000 }).then(() => true, () => false);
+  check(went && scrolled, `PDF: jump to a page by number, and scroll on past the end of a page to turn it (${went}, ${scrolled})`);
   await pdfText('text-ruby.pdf');
   const rts = await page.$$eval('[data-testid=reader] rt', (e) => e.map((x) => x.textContent));
   await toImage();
@@ -860,6 +871,25 @@ await shot('09-mined');
   await page.waitForFunction(() => document.querySelector('[data-testid=search-results] .popup-nav')?.textContent.includes('としょかん'), null, { timeout: 10_000 }).catch(() => {});
   const romaji = await page.$eval('[data-testid=search-results]', (e) => e.innerText).catch(() => '');
   check(romaji.includes('図書館') && romaji.includes('library'), `romaji typed in the search box finds the word (${romaji.replace(/\s+/g, ' ').slice(0, 60)})`);
+  // Patterns list the words they match: wildcards, and kanji described by their parts
+  const pat = async (q) => {
+    await page.fill('[data-testid=search-input]', q);
+    await page.waitForFunction(() => document.querySelector('[data-testid=pattern-results] .pattern-word, [data-testid=pattern-results] .error'), null, { timeout: 20_000 }).catch(() => {});
+    return page.$$eval('[data-testid=pattern-results] .pattern-word', (e) => e.map((x) => x.textContent));
+  };
+  const t0 = Date.now();
+  const wild = await pat('*図書*');
+  const firstMs = Date.now() - t0;
+  const parts = await pat('<氵><氵>');
+  const named = await pat('<さんずい,9>');
+  check(wild.includes('図書館') && wild.every((w) => w.includes('図書')), `a wildcard pattern lists matching words (${wild.length}: ${wild.slice(0, 4).join(' ')}; ${firstMs} ms with loading)`);
+  check(parts.length > 5 && parts.every((w) => [...w].length === 2) && named.includes('海') && named.includes('洋'), `kanji can be described by parts and strokes (${parts.slice(0, 5).join(' ')} / ${named.slice(0, 6).join(' ')})`);
+  await page.click('[data-testid=pattern-results] .pattern-word >> text=海');
+  await page.waitForSelector('[data-testid=search-results] .entry', { timeout: 10_000 }).catch(() => {});
+  const opened = await page.$eval('[data-testid=search-results] .entry .headword', (e) => e.textContent).catch(() => '');
+  await page.click('[data-testid=pattern-back]');
+  const backTo = await page.$eval('[data-testid=search-input]', (e) => e.value);
+  check(opened.startsWith('海') && backTo === '<さんずい,9>', `a listed word opens its entry, and the pattern is one tap back (${opened} ← ${backTo})`);
   await page.fill('[data-testid=search-input]', '');
 }
 
