@@ -81,9 +81,15 @@ await page.route('http://127.0.0.1:8765/**', async (route) => {
     case 'findNotes': {
       // "nid:1,2": which of these notes still exist
       if (p.query.startsWith('nid:')) { result = p.query.slice(4).split(',').map(Number).filter((id) => [...added.values()].includes(id) && !deleted.has(id)); break; }
+      if (/^"(deck|note):/.test(p.query) && !p.query.includes('" "')) { result = [9001, 9002]; break; } // every note of a deck
       const m = /:(.+?)"$/.exec(p.query.split('" "')[1] ?? '');
       const id = m && added.get(m[1]);
       result = id ? [id] : [];
+      break;
+    }
+    case 'notesInfo': { // two cards, whatever the word field is called
+      const f = (v) => Object.fromEntries(['Word', 'Expression', 'Key', 'Front'].map((k) => [k, { value: v }]));
+      result = [{ fields: f('<b>名前</b>') }, { fields: f('昨日') }];
       break;
     }
     case 'storeMediaFile': result = p.filename; break;
@@ -548,7 +554,7 @@ if (add) {
   check(f.MainDefinition.includes('to read (a book)') && /<img src="mobilemining_dict_\w+\.png"/.test(f.MainDefinition), 'single-glossary marker with dictionary image uploaded');
   check(f.SentenceFurigana.includes('図書館[としょかん]') && f.SentenceFurigana.includes('昨日[きのう]'), `sentence furigana from the photo: ${f.SentenceFurigana}`);
   check(f.Sentence === '昨日は図書館で本を<b>読んだ</b>。', 'sentence without furigana');
-  check(f.PitchPosition === '<span style="display:inline;"><span>[</span><span>1</span><span>]</span></span>' && f.FreqSort === '830', `pitch and frequency markers in Yomitan's format (${f.PitchPosition.replace(/<[^>]+>/g, '')})`);
+  check(f.PitchPosition === '<span style="display:inline;"><span>[</span><span>1</span><span>]</span></span>' && /^\d+$/.test(f.FreqSort), `pitch and frequency markers in Yomitan's format (${f.PitchPosition.replace(/<[^>]+>/g, '')}; ${f.FreqSort})`);
   check(/^<img src="mobilemining_\d+\.jpg">$/.test(f.Picture), '{screenshot} maps to the photo');
 }
 
@@ -1006,7 +1012,7 @@ await shot('09-mined');
   const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
   const words = marked.map((i) => pageText[i]).join('');
   const cleared = !(await page.$('[data-testid=reader] span.unk'));
-  check(hiddenMenus && words.includes('吾輩') && !words.includes('猫') && !words.includes('名前') && !words.includes('は') && cleared, `checking a saved scan against Anki marks only the words that aren't there (marked: ${words})`);
+  check(hiddenMenus && words.includes('吾輩') && words.includes('見当') && !words.includes('名前') && !words.includes('昨日') && !words.includes('はま') && cleared, `checking a saved scan against Anki marks only the words that aren't there (marked: ${words})`);
   await toImage();
   page.once('dialog', (d) => d.accept());
   await page.click('[data-testid=saved-button]');

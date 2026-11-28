@@ -41,8 +41,14 @@ const GRAMMAR = new Set(['prt', 'aux', 'aux-v', 'aux-adj', 'cop', 'cop-da', 'con
 function isGrammar(r: TermResult): boolean {
   const pos = r.senses.flatMap((s) => s.p ?? []);
   if (pos.length && pos.every((p) => GRAMMAR.has(p))) return true;
+  if (/\p{Script=Han}/u.test(r.source)) return false;
   // A lone kana is a particle or an ending, whatever the dictionary calls it.
-  return [...r.source].length === 1 && !/\p{Script=Han}/u.test(r.source);
+  if ([...r.source].length === 1) return true;
+  // Kana that happens to spell a word normally written in kanji is usually two words run together
+  // (は + まだ read as はま): only words that really are written in kana count.
+  const e = r.entry;
+  if (e) return e.k.length > 0 && !e.s.some((s) => s.m?.includes('uk'));
+  return /\p{Script=Han}/u.test(r.expression);
 }
 
 /**
