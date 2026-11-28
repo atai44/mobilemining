@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -30,8 +30,6 @@ export function ScanView() {
   // The popup is tied to a (line, character) position so it survives lines being read in the background.
   const [popup, setPopup] = useState<{ pos: { key: string; ci: number } | null; index: number; results: TermResult[]; anchor: DOMRect } | null>(null);
   const [mine, setMine] = useState<MineRequest | null>(null);
-  // The dictionary panel folded down to its title bar, to see the page; the next lookup opens it.
-  const [collapsed, setCollapsed] = useState(false);
   const [panelSize, setPanelSize] = useState(loadPanelSize); // fraction of the reader's height (or width on wide screens)
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -78,7 +76,6 @@ export function ScanView() {
       const pos = locate(cur, index);
       const results = await dictLookup(cur.text, index);
       setPopup({ pos, index, results, anchor });
-      setCollapsed(false);
     } catch (e) {
       showToast(String((e as Error).message ?? e), 'error');
     }
@@ -126,7 +123,7 @@ export function ScanView() {
         )}
       </div>
       {livePopup && (
-        <div class={`dict-panel${collapsed && !dictOnly ? ' collapsed' : ''}`} data-testid="dict-panel">
+        <div class="dict-panel" data-testid="dict-panel">
           <div class="panel-grip" onPointerDown={startResize} aria-label="Resize" />
           <Popup
             docked
@@ -134,8 +131,6 @@ export function ScanView() {
             index={popupIndex}
             results={livePopup.results}
             anchor={livePopup.anchor}
-            collapsed={collapsed && !dictOnly}
-            onToggle={dictOnly ? undefined : () => setCollapsed(!collapsed)}
             onClose={() => (dictOnly ? closeLookupPanel() : setPopup(null))}
             onRelookup={() => {
               const el = rootRef.current?.querySelector(`[data-i="${popupIndex}"]`);
@@ -285,6 +280,56 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
     return () => el.removeEventListener('wheel', onWheel);
   }, [fit]);
 
+  // PDFs: scrolling on past the bottom of a page turns to the next one, past the top to the one
+  // before, like one long document. (Wheel on desktop; on a touch screen, pull past the edge.)
+  const [pull, setPull] = useState<{ dir: 1 | -1; ready: boolean } | null>(null);
+  const turnTo = useRef<'top' | 'bottom' | null>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    const doc = s.doc;
+    if (!el || !doc || doc.pages < 2) return;
+    const atEnd = (dir: 1 | -1) => (dir > 0 ? el.scrollTop + el.clientHeight >= el.scrollHeight - 2 : el.scrollTop <= 1);
+    const can = (dir: 1 | -1) => (dir > 0 ? doc.page < doc.pages : doc.page > 1);
+    const turn = (dir: 1 | -1) => { turnTo.current = dir > 0 ? 'top' : 'bottom'; setPull(null); void showPdfPage(doc.page + dir); };
+    let acc = 0, last = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || !e.deltaY) return;
+      const dir = e.deltaY > 0 ? 1 : -1;
+      if (!atEnd(dir) || !can(dir)) { acc = 0; return; }
+      if (e.timeStamp - last > 400 || Math.sign(acc) !== dir) acc = 0;
+      last = e.timeStamp;
+      acc += e.deltaY;
+      if (Math.abs(acc) > 240) { acc = 0; turn(dir); }
+    };
+    let start: { y: number; top: boolean; bottom: boolean } | null = null;
+    const pulled = (e: TouchEvent): { dir: 1 | -1; dist: number } | null => {
+      if (!start || e.touches.length > 1) return null;
+      const dy = start.y - (e.touches[0] ?? e.changedTouches[0]).clientY; // finger moved up: wants what is below
+      const dir = dy > 0 ? 1 : -1;
+      return (dir > 0 ? start.bottom : start.top) && atEnd(dir) && can(dir) ? { dir, dist: Math.abs(dy) } : null;
+    };
+    const onStart = (e: TouchEvent) => { start = e.touches.length === 1 ? { y: e.touches[0].clientY, top: atEnd(-1), bottom: atEnd(1) } : null; };
+    const onMove = (e: TouchEvent) => { const p = pulled(e); setPull(p && p.dist > 24 ? { dir: p.dir, ready: p.dist > 90 } : null); };
+    const onEnd = (e: TouchEvent) => { const p = pulled(e); start = null; if (p && p.dist > 90) turn(p.dir); else setPull(null); };
+    el.addEventListener('wheel', onWheel, { passive: true });
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: true });
+    el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel); el.removeEventListener('touchstart', onStart); el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd); el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [s.doc?.page, s.doc?.pages, s.url]);
+  // Arriving from the page before, start at its top; from the page after, at its bottom.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !turnTo.current) return;
+    const where = turnTo.current;
+    turnTo.current = null;
+    requestAnimationFrame(() => { el.scrollTop = where === 'top' ? 0 : el.scrollHeight; });
+  }, [s.url]);
+
   // Two-finger pinch on touch screens (one finger scrolls natively)
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; zoom: number } | null>(null);
@@ -404,6 +449,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         </button>
         <button class="button small" onClick={() => rotateScan()} title="Rotate 90°">⟳</button>
         <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
+        <button class="button small" onClick={() => { setDraw(null); setSections(false); setSelArea(null); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
         <select class="small" value={orientation} onChange={(e) => setOrientation((e.target as HTMLSelectElement).value as Orientation)} title="Text direction">
           <option value="auto">Auto</option>
           <option value="horizontal">横</option>
@@ -486,6 +532,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
           </svg>
         </div>
       </div>
+      {pull && s.doc && <div class={`page-pull ${pull.dir > 0 ? 'next' : 'prev'}${pull.ready ? ' ready' : ''}`}>{pull.dir > 0 ? `↓ ${s.doc.page + 1}/${s.doc.pages}` : `↑ ${s.doc.page - 1}/${s.doc.pages}`}</div>}
       {sections && <SectionBar onDone={() => { setDraw(null); setSections(false); }} />}
       {!sections && selArea && <AreaBar id={selArea} onDone={() => setSelArea(null)} />}
       {!pg || pg.phase !== 'done' || s.lines.length || s.busy ? null : <div class="banner small">{s.error ?? 'No text found'}</div>}
@@ -811,6 +858,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <button class="button small" onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit">✎</button>
         <button class="button small" onClick={copy} disabled={empty} title="Copy">⧉</button>
         <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
+        <button class="button small" onClick={() => { setEditing(false); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
         <span class="spacer" />
         {s.timing !== undefined && <span class="muted small">{(s.timing / 1000).toFixed(1)}s</span>}
       </div>

@@ -308,3 +308,28 @@ describe('section boxes', () => {
     expect(areasIntersect(box(0, 0, 10, 10, Math.PI / 4), box(9.5, 9.5, 10, 10, Math.PI / 4))).toBe(false); // diagonal gap
   });
 });
+
+describe('kana lookups and kanji entries', () => {
+  const entries = [
+    { id: 4, k: [{ t: '勉強', c: 1 }], r: [{ t: 'べんきょう' }], s: [{ p: ['n'], g: ['study'] }] },
+    { id: 5, k: [{ t: '凄い' }], r: [{ t: 'すごい', c: 1 }], s: [{ p: ['adj-i'], g: ['amazing'], m: ['uk'] }] },
+  ];
+  const builtin = async (keys: string[]) => new Map(keys.map((k) => [k, entries.filter((e) => e.k.some((x) => x.t === k) || e.r.some((x) => x.t === k))] as const).filter(([, v]) => v.length)) as never;
+  const extra: YTerm[] = [
+    ...yterms,
+    { id: 9, dict: 'Jitendex', expression: '凄い', reading: 'すごい', definitionTags: [], rules: ['adj-i'], score: 0, glossary: ['terrific'], termTags: [] },
+  ];
+  const yl = async (keys: string[]) => new Map(keys.map((k) => [k, extra.filter((t) => t.expression === k || t.reading === k)] as const).filter(([, v]) => v.length));
+
+  it('folds a kana-only result into the kanji entry another dictionary has for it', async () => {
+    const r = await findTerms(chars('べんきょう'), 0, { builtin, yomitan: yl });
+    expect(r.map((x) => x.expression)).toEqual(['勉強']);
+    expect(r[0].definitions.map((d) => d.dict).sort()).toEqual(['JMdict (built-in)', 'Jitendex']);
+  });
+  it('keeps the kana result when nothing lists the kanji form, and for words usually written in kana', async () => {
+    const alone = await findTerms(chars('べんきょう'), 0, { builtin });
+    expect(alone.map((x) => x.expression)).toEqual(['べんきょう']);
+    const uk = await findTerms(chars('すごい'), 0, { builtin, yomitan: yl });
+    expect(uk.map((x) => x.expression)).toContain('すごい');
+  });
+});

@@ -49,15 +49,6 @@ export function NotesView() {
   };
   useEffect(() => { resync(true); }, [st.anki.method]);
 
-  /** Marks a card as not in Anki (to send it again). */
-  const unmark = async (n: MinedNote) => {
-    n.status = 'pending';
-    n.ankiNoteId = undefined;
-    n.error = undefined;
-    await saveNote(n);
-    reload();
-  };
-
   const sendPending = async () => {
     setBusy(true);
     const pending = (notes ?? []).filter((n) => n.status !== 'added');
@@ -116,14 +107,14 @@ export function NotesView() {
       {!notes.length && <p class="muted center">Empty</p>}
       <ul class="note-list">
         {notes.map((n) => (
-          <NoteItem key={n.id} n={n} canSend={canSend} onView={n.ankiNoteId && canSend ? () => viewNote(st, n.ankiNoteId!).catch((e) => showToast(String(e.message ?? e), 'error')) : undefined} onSend={async () => { await send(n); reload(); }} onUnmark={() => unmark(n)} onScan={n.scan && saved.has(n.scan.ref) ? () => openScan(n) : undefined} onDelete={async () => { await deleteNote(n.id!); reload(); }} />
+          <NoteItem key={n.id} n={n} canSend={canSend} onView={n.ankiNoteId && canSend ? () => viewNote(st, n.ankiNoteId!).catch((e) => showToast(String(e.message ?? e), 'error')) : undefined} onSend={async () => { await send(n); reload(); }} onScan={n.scan && saved.has(n.scan.ref) ? () => openScan(n) : undefined} onDelete={async () => { await deleteNote(n.id!); reload(); }} />
         ))}
       </ul>
     </div>
   );
 }
 
-function NoteItem({ n, canSend, onSend, onUnmark, onDelete, onView, onScan }: { n: MinedNote; canSend: boolean; onSend: () => void; onUnmark: () => void; onDelete: () => void; onView?: () => void; onScan?: () => void }) {
+function NoteItem({ n, canSend, onSend, onDelete, onView, onScan }: { n: MinedNote; canSend: boolean; onSend: () => void; onDelete: () => void; onView?: () => void; onScan?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!n.image) return;
@@ -144,7 +135,6 @@ function NoteItem({ n, canSend, onSend, onUnmark, onDelete, onView, onScan }: { 
         {n.error && <div class="error small">{n.error}</div>}
         <div class="row">
           {canSend && n.status !== 'added' && <button class="button small" onClick={onSend} data-testid="note-send">Send</button>}
-          {n.status === 'added' && <button class="button small" onClick={onUnmark} title="Not in Anki any more: mark as not sent" data-testid="note-unmark">↺ Not in Anki</button>}
           {onView && <button class="button small" onClick={onView} title="View in Anki">📖</button>}
           {onScan && <button class="button small" onClick={onScan} title="Open the saved scan it came from" data-testid="note-scan">Scan</button>}
           <button class="button small danger" onClick={() => confirm('Delete?') && onDelete()} title="Delete">🗑</button>

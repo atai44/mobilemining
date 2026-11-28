@@ -876,7 +876,7 @@ const read = (pg: Page) => (pg.session ? pg.session.finished : pg.phase === 'don
  * Saves the open scan on this device (again under the same entry if it was saved before): the
  * photo as it is turned now, or the whole PDF, with everything read so far.
  */
-export async function saveCurrentScan(): Promise<SavedScan> {
+export async function saveCurrentScan(name?: string): Promise<SavedScan> {
   const s = scan.value;
   if (!s) throw new Error('Nothing to save');
   const old = savedScans.value.find((x) => x.id === s.ref);
@@ -907,6 +907,8 @@ export async function saveCurrentScan(): Promise<SavedScan> {
       rec = { ...base, name: s.source || new Date().toLocaleString(), kind: 'image', size: file.size + json(pages), thumb, page: 1, pageCount: 1, pages };
     }
   }
+  if (name?.trim()) rec.name = name.trim();
+  else if (old) rec.name = old.name; // keeps a name given earlier
   await putScan(rec, file);
   await refreshSavedScans();
   return rec;

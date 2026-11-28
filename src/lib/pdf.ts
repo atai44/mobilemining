@@ -57,11 +57,12 @@ function itemGlyphs(str: string, m: number[], width: number, height: number, ttb
       chars: chars.map((c, i) => ({ c, at: add(o, down, step * (i + 0.5)) })),
     };
   }
-  // Horizontal: baseline origin; "up" is the text-space y axis mapped to the canvas.
+  // Horizontal: baseline origin.
   const len = Math.max(width * scale, 1);
   const along = { x: m[0] / Math.hypot(m[0], m[1]), y: m[1] / Math.hypot(m[0], m[1]) };
-  const up = { x: -m[2], y: -m[3] }; // canvas y points down
-  const upN = { x: up.x / size, y: up.y / size };
+  // "Up" is a quarter turn from the writing direction (canvas y points down). The matrix's own y
+  // axis can't be trusted for this: some PDF writers flip it and un-flip the glyphs in the font.
+  const upN = { x: along.y, y: -along.x };
   const top = add(o, upN, size * 0.88), bottom = add(o, upN, -size * 0.12);
   const step = len / chars.length;
   return {

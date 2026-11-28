@@ -210,6 +210,27 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
     }
   }
 
+  // Text in kana matches a JMdict entry under its kana form. When another dictionary lists the
+  // same word under one of that entry's kanji forms, the kana-only result says nothing more:
+  // its definitions move there and it goes. Words written in kana (no kanji form, or "usually
+  // kana") and kana results with nothing to fold into stay as they are.
+  for (const g of [...groups.values()]) {
+    const e = g.entry;
+    if (!e || !e.k.length || hasKanji(g.expression) || e.s.some((x) => x.m?.includes('uk'))) continue;
+    const reading = toHiragana(g.reading);
+    const target = e.k.map((k) => [...groups.values()].find((h) => h !== g && h.expression === k.t && toHiragana(h.reading) === reading)).find(Boolean);
+    if (!target) continue;
+    for (const id of g.defIds) {
+      if (target.defIds.has(id)) continue;
+      target.defIds.add(id);
+      target.definitions.push(...g.definitions.filter((d) => d.dict === BUILTIN_DICT));
+    }
+    if (!target.entry) Object.assign(target, { entry: e, senses: g.senses, alternates: e.k.map((k) => k.t).filter((t) => t !== target.expression) });
+    target.common ||= g.common;
+    target.priority = Math.min(target.priority, g.priority);
+    groups.delete(g.key);
+  }
+
   const results = [...groups.values()];
   for (const g of results) g.definitions.sort((a, b) => rank(a.dict) - rank(b.dict) || b.score - a.score);
 

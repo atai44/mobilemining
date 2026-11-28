@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dictProgress, dicts, ocrState, refreshDicts, refreshSavedScans, savedOpen, savedScans, settings, showToast, view, type Scan } from '../store';
+import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, openImage, openPdfFile, openText, textDoc } from '../scanActions';
 import { lookupAt } from '../dictionaries';
 import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
 import { Popup } from './Popup';
+import { SavedStrip } from './SavedScans';
 import { MineSheet } from './MineSheet';
 import { isAndroid } from '../lib/anki';
 import { isNative, readClipboardText } from '../lib/native';
@@ -71,7 +72,6 @@ export function CaptureView() {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ query: string; doc: Scan; results: TermResult[] } | null>(null);
   const [mine, setMine] = useState<TermResult | null>(null);
-  useEffect(() => { void refreshSavedScans(); }, []);
 
   // Search as you type: the dictionary answers under the box (after a short pause in typing).
   useEffect(() => {
@@ -177,11 +177,7 @@ export function CaptureView() {
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
       <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf" hidden onChange={onFile} data-testid="file-input" />
 
-      {savedScans.value.length > 0 && (
-        <button class="button link" onClick={() => { view.value = 'scan'; savedOpen.value = true; }} data-testid="saved-link">
-          Saved scans ({savedScans.value.length})
-        </button>
-      )}
+      <SavedStrip />
 
       <OcrCard />
       {isAndroid() && !isNative() && (

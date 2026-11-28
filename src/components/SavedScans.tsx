@@ -10,6 +10,7 @@ export const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` :
  */
 export function SavedScans({ inline }: { inline?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [name, setName] = useState('');
   useEffect(() => { void refreshSavedScans(); }, []);
   useEffect(() => {
     if (inline) return;
@@ -43,9 +44,13 @@ export function SavedScans({ inline }: { inline?: boolean }) {
       </div>
       <p class="muted small" data-testid="saved-total">{list.length ? `${list.length} · ${fmtSize(total)} on this device` : 'None yet'}</p>
       {cur && (
-        <button class="button primary" disabled={busy !== null} onClick={() => run('save', saveCurrentScan, 'Saved')} data-testid="save-scan">
-          {busy === 'save' ? 'Saving…' : isSaved ? 'Save again (update)' : 'Save this scan'}
-        </button>
+        <form class="save-row" onSubmit={(e) => { e.preventDefault(); void run('save', () => saveCurrentScan(name), 'Saved'); }}>
+          {/* A name is optional: without one the file's name (or the date) is used */}
+          <input value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} placeholder={list.find((x) => x.id === cur.ref)?.name || cur.source || 'Name (optional)'} aria-label="Name" data-testid="save-name" />
+          <button class="button primary" type="submit" disabled={busy !== null} data-testid="save-scan">
+            {busy === 'save' ? 'Saving…' : isSaved ? 'Update' : 'Save'}
+          </button>
+        </form>
       )}
       <ul class="saved-list">
         {list.map((x) => (
@@ -76,5 +81,30 @@ export function SavedScans({ inline }: { inline?: boolean }) {
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && close()}>
       <div class="sheet">{body}</div>
     </div>
+  );
+}
+
+/** The saved scans on the start screen: one line each, a tap opens it. */
+export function SavedStrip() {
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { void refreshSavedScans(); }, []);
+  const list = savedScans.value;
+  if (!list.length) return null;
+  const open = async (id: string) => {
+    setBusy(id);
+    try { await openSavedScan(id); } catch (e) { showToast(String((e as Error).message ?? e), 'error'); } finally { setBusy(null); }
+  };
+  return (
+    <ul class="saved-strip" data-testid="saved-strip">
+      {list.map((x) => (
+        <li key={x.id}>
+          <button disabled={busy !== null} onClick={() => open(x.id)} data-testid="saved-row">
+            {x.thumb ? <img src={x.thumb} alt="" /> : <span class="thumb" lang="ja">{(x.text ?? '').slice(0, 2)}</span>}
+            <span class="name">{x.name}</span>
+            <span class="muted small">{busy === x.id ? 'Opening…' : x.kind === 'pdf' ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

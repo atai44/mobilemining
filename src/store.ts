@@ -50,6 +50,8 @@ export const dictErrors = signal<string[]>([]);
 export const autoLookup = signal(false);
 /** Running as the lookup panel over another app (Android text-selection menu). */
 export const lookupPanel = signal(false);
+/** Reading with everything put away: no tabs, toolbars or outlines; a tap on a word still looks it up. */
+export const immersive = signal(false);
 /** Scans saved on this device, most recently opened first. */
 export const savedScans = signal<SavedScan[]>([]);
 /** The saved-scans list is open (on the Read tab). */

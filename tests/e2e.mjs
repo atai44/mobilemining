@@ -652,14 +652,12 @@ await page.waitForSelector('.note');
   const after = await status();
   const sends = (await page.$$('[data-testid=note-send]')).length;
   check(before.split(',').filter((x) => x === 'in Anki').length - after.split(',').filter((x) => x === 'in Anki').length === 1 && sends >= 1, `card deleted in Anki is marked as not sent (${before} → ${after})`);
-  // Send it again, then mark it as not in Anki by hand
+  // Send it again
   const adds = ankiCalls.filter((c) => c.action === 'addNote').length;
   await page.click('[data-testid=note-send] >> nth=0');
-  await page.waitForSelector('[data-testid=note-unmark]', { timeout: 15_000 });
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid=note-send]').length < n, sends, { timeout: 15_000 }).catch(() => {});
   const resent = ankiCalls.filter((c) => c.action === 'addNote').length - adds;
-  await page.click('[data-testid=note-unmark] >> nth=0');
-  await page.waitForFunction(() => !document.querySelector('[data-testid=note-unmark]'));
-  check(resent === 1, `the card is sent again; it can also be marked as not in Anki by hand (${resent} add)`);
+  check(resent === 1, `the card is sent again (${resent} add)`);
 }
 check((await page.$$('.note')).length === 3, 'mined cards listed');
 await shot('09-mined');
@@ -907,16 +905,20 @@ await shot('09-mined');
   check(swapped.includes('読まなかつた') && typed.includes('読まなかった'), `picked from the row, then typed back in (${swapped.split('\n').pop()} → ${typed.split('\n').pop()})`);
 }
 
-// 18. The dictionary panel folds away; a turn of the photo that was read is kept; scans can be saved
+// 18. Everything can be hidden; a turn of the photo that was read is kept; scans can be saved
 {
   await ocr('horizontal.png');
   await tapChar('猫');
-  const full = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
-  await page.click('[data-testid=toggle-panel]');
-  const folded = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
-  await tapChar('本');
-  const again = await page.$eval('[data-testid=dict-panel]', (e) => e.getBoundingClientRect().height);
-  check(folded < 80 && full > 150 && again > 150, `the dictionary panel folds to its title bar and the next lookup opens it (${Math.round(full)} → ${Math.round(folded)} → ${Math.round(again)}px)`);
+  // Hide everything: no tabs, toolbar or outlines; a tap on a word still opens the dictionary
+  await page.click('[data-testid=close-panel]');
+  await page.click('[data-testid=immersive]');
+  const shown = () => page.evaluate(() => ['.tabs', '.image-reader .toolbar', '.line-box'].map((q) => { const e = document.querySelector(q); return !!e && getComputedStyle(e).display !== 'none'; }).join(','));
+  const hidden = await shown();
+  await page.locator('[data-testid=image-reader] polygon[data-i="2"]').click({ force: true });
+  const dict = await page.waitForSelector('[data-testid=popup] .entry, [data-testid=popup] .empty', { timeout: 10_000 }).then(() => true, () => false);
+  const alts = await page.$eval('[data-testid=popup] .ocr-alts', (e) => getComputedStyle(e).display).catch(() => 'absent');
+  await page.click('[data-testid=immersive-exit]');
+  check(hidden === 'false,false,false' && dict && alts === 'none' && (await shown()) === 'true,true,true', `hide-everything mode shows only the page and the dictionary, and comes back (${hidden}; ${await shown()})`);
   await page.click('[data-testid=close-panel]');
 
   // Turn the photo four times: the fourth turn is the first one again, shown without reading
@@ -938,20 +940,21 @@ await shot('09-mined');
   // Save, open something else, open the saved scan from the list: same text, no reading
   await toImage();
   await page.click('[data-testid=saved-button]');
+  await page.fill('[data-testid=save-name]', 'My page');
   await page.click('[data-testid=save-scan]');
   await page.waitForSelector('[data-testid=saved-open]');
   const total = await page.$eval('[data-testid=saved-total]', (e) => e.textContent);
   await page.keyboard.press('Escape');
   await ocr('vertical2.png');
   await tab('Capture');
-  await page.click('[data-testid=saved-link]');
+  const rowName = await page.$eval('[data-testid=saved-row] .name', (e) => e.textContent).catch(() => '');
   const t2 = Date.now();
-  await page.click('[data-testid=saved-open]');
+  await page.click('[data-testid=saved-row]');
   await page.waitForSelector('[data-testid=image-reader] .ch', { timeout: 20_000 });
   const openMs = Date.now() - t2;
   const noRead = !(await page.$('[data-testid=ocr-progress]'));
   await toText();
-  check((await readerText()) === upright && noRead, `a saved scan opens with its text, without being read again (${total}; ${openMs} ms)`);
+  check((await readerText()) === upright && noRead && rowName === 'My page', `a saved scan, named by the user, opens from the start screen with its text, without being read again (${rowName}; ${total}; ${openMs} ms)`);
   await toImage();
   page.once('dialog', (d) => d.accept());
   await page.click('[data-testid=saved-button]');

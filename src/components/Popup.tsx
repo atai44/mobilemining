@@ -26,14 +26,11 @@ interface Props {
   onEdit: (r: TermResult) => void;
   /** Text looked up outside the open scan (the search box): used in its place. */
   doc?: Scan;
-  /** Docked panel folded down to its title bar. */
-  collapsed?: boolean;
-  onToggle?: () => void;
 }
 
 type AnkiState = { dupes: number[]; added?: number; busy?: boolean };
 
-export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit, doc, collapsed, onToggle }: Props) {
+export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit, doc }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [kanji, setKanji] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
@@ -157,7 +154,6 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
         <div class="popup-nav">
           {nested && <button class="button small" onClick={() => setStack(stack.slice(0, -1))}>← Back</button>}
           <span class="muted small grow" lang="ja">{nested ? stack[stack.length - 1].query : results[0] ? `${results[0].source}` : tapped}</span>
-          {docked && onToggle && <button class="icon-button small" onClick={onToggle} aria-label={collapsed ? 'Show dictionary' : 'Hide dictionary'} aria-expanded={!collapsed} data-testid="toggle-panel">{collapsed ? '▴' : '▾'}</button>}
           {docked && <button class="icon-button small" onClick={onClose} aria-label="Close dictionary" data-testid="close-panel">✕</button>}
         </div>
       )}
