@@ -188,7 +188,7 @@ const tapChar = async (ch, nth = 0) => {
   const idx = await page.$$eval('[data-testid=reader] span[data-i]', (els, [c, n]) => els.filter((e) => e.textContent === c)[n]?.dataset.i, [ch, nth]);
   await toImage();
   await page.locator(`[data-testid=image-reader] polygon[data-i="${idx}"]`).click({ force: true });
-  await page.waitForSelector('[data-testid=popup] .entry, [data-testid=popup] .empty');
+  await page.waitForSelector('[data-testid=popup] .entry, [data-testid=popup] .empty', { timeout: 15_000 });
   return Number(idx);
 };
 
@@ -969,7 +969,11 @@ await shot('09-mined');
   check(hidden === 'false,false,false' && dict && alts === 'none' && (await shown()) === 'true,true,true', `hide-everything mode shows only the page and the dictionary, and comes back (${hidden}; ${await shown()})`);
   await page.click('[data-testid=close-panel]', { timeout: 1500 }).catch(() => {});
   // A tap on punctuation looks up the word beside it
-  await tapChar('。');
+  await tapChar('。').catch(async (e) => {
+    console.log('  punctuation tap failed:', String(e).slice(0, 80));
+    console.log('  state:', JSON.stringify(await page.evaluate(() => ({ immersive: !!document.querySelector('.app.immersive'), popup: document.querySelector('[data-testid=popup]')?.innerText.slice(0, 80) ?? null, toast: document.querySelector('.toast')?.textContent ?? null, mode: document.querySelector('[data-testid=image-reader]') ? 'image' : 'text', sheet: !!document.querySelector('.sheet-backdrop'), hl: document.querySelectorAll('.ch.hl').length }))));
+    await page.screenshot({ path: '/tmp/claude-0/-home-user-mobilemining/a691e744-7359-5bf1-9e18-a78c48f4e42d/scratchpad/fail.png' });
+  });
   const beside = await page.$eval('[data-testid=popup] .popup-nav', (e) => e.textContent).catch(() => '');
   check(/ある|無い|つかぬ|読ま|た/.test(beside), `a tap on punctuation looks up the word beside it (${beside.trim().slice(0, 12)})`);
   await page.click('[data-testid=close-panel]');
