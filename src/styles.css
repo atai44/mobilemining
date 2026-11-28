@@ -563,8 +563,8 @@ progress { height: 6px; }
 .icon-button, .icon-button.mine { filter: none; }
 
 /* The eye in the corner of the page: hides the menus (struck through, solid) or brings them back (plain, faint) */
-.scan { position: relative; }
-.eye-toggle { position: absolute; right: 8px; top: 60px; z-index: 20; width: 38px; height: 38px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; background: rgba(40, 40, 40, 0.55); color: #fff; cursor: pointer; }
+.eye-anchor { position: relative; height: 0; z-index: 20; }
+.eye-toggle { position: absolute; right: 8px; top: 8px; width: 38px; height: 38px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; background: rgba(40, 40, 40, 0.55); color: #fff; cursor: pointer; }
 .eye-toggle.shown-menus { opacity: 0.8; }
 .eye-toggle.hidden-menus { opacity: 0.35; top: calc(8px + env(safe-area-inset-top)); }
 .eye-toggle:active { opacity: 1; }

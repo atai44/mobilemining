@@ -163,16 +163,6 @@ export function ScanView() {
         </div>
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
-      {!lookupPanel.value && (
-        <button
-          class={`eye-toggle ${immersive.value ? 'hidden-menus' : 'shown-menus'}`}
-          onClick={() => { if (immersive.value) reviewFilter.value = null; immersive.value = !immersive.value; }}
-          title={immersive.value ? 'Show the menus' : 'Hide everything but the page'} aria-label={immersive.value ? 'Show the menus' : 'Hide everything but the page'} aria-pressed={immersive.value}
-          data-testid="eye-toggle"
-        >
-          <EyeIcon slash={!immersive.value} />
-        </button>
-      )}
       {savedOpen.value && !lookupPanel.value && <SavedScans />}
       {checkOpen.value && !lookupPanel.value && <CheckSheet />}
       {filter && unknownMarks.value === null && <div class="review-busy" data-testid="review-busy">Checking…</div>}
@@ -494,6 +484,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       <ProgressBar />
       {edited && <button class="banner small" onClick={() => startAnalysis()} data-testid="reread">Edited text · tap to read the photo again</button>}
+      <EyeToggle />
       <div
         class={`image-scroll ${selecting ? 'selecting' : ''}`}
         ref={scrollRef}
@@ -648,6 +639,28 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * The eye in the top corner of the page (below whatever bars are showing): hides the menus, or
+ * brings them back. Struck through and solid while the menus are showing; plain and faint once
+ * they are hidden.
+ */
+function EyeToggle() {
+  if (lookupPanel.value) return null;
+  const off = immersive.value;
+  const label = off ? 'Show the menus' : 'Hide everything but the page';
+  return (
+    <div class="eye-anchor">
+      <button
+        class={`eye-toggle ${off ? 'hidden-menus' : 'shown-menus'}`}
+        onClick={() => { if (off) reviewFilter.value = null; immersive.value = !off; }}
+        title={label} aria-label={label} aria-pressed={off} data-testid="eye-toggle"
+      >
+        <EyeIcon slash={!off} />
+      </button>
     </div>
   );
 }
@@ -980,6 +993,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
         <Tool icon={<NewWordsIcon />} label="New words" onClick={() => (checkOpen.value = true)} title="Mark the words that aren't in Anki" testid="anki-check" />
       </div>
+      <EyeToggle />
       {editing ? (
         <div class="edit-box">
           <textarea lang="ja" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} style={{ fontSize: `${d.fontSize}px` }} />
