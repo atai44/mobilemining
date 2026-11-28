@@ -49,13 +49,17 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Keep downloaded build dependencies between runs (Maven Central rate-limits fresh fetches)
+          cache: gradle
       - name: Build Android app
         id: apk
         continue-on-error: true
         run: |
           npx cap sync android
           cd android
-          ./gradlew --no-daemon assembleRelease -PmmVersionCode=${{ github.run_number }} -PmmVersionName=1.0.${{ github.run_number }}
+          build() { ./gradlew --no-daemon assembleRelease -PmmVersionCode=${{ github.run_number }} -PmmVersionName=1.0.${{ github.run_number }}; }
+          # A download refused by the package server (HTTP 429) usually works a minute later
+          build || { sleep 60; build; } || { sleep 120; build; }
           cp app/build/outputs/apk/release/app-release.apk ../dist/mobilemining.apk
           ls -la ../dist/mobilemining.apk
       - uses: actions/upload-artifact@v4
