@@ -1,7 +1,7 @@
 // Imports Yomitan dictionary .zip files (index.json + term/kanji/meta/tag banks + media)
 // into IndexedDB, the same way Yomitan does.
 import { unzipSync } from 'fflate';
-import { openDb, promisify, txDone } from '../db';
+import { getMeta, openDb, promisify, setMeta, txDone } from '../db';
 import type { DictionaryIndex, DictionaryRecord, GlossaryItem, YKanji, YKanjiMeta, YTag, YTerm, YTermMeta } from './types';
 
 export type ImportProgress = (stage: string, done: number, total: number) => void;
@@ -80,6 +80,75 @@ async function putAll(storeName: string, records: unknown[], onBatch?: (n: numbe
   }
 }
 
+// --- Imports that were cut short -----------------------------------------------------------------
+
+const JOURNAL = 'importing';
+/** Imports running in this session (their rows are not leftovers). */
+const active = new Set<string>();
+const journal = async (): Promise<string[]> => (await getMeta<string[]>(JOURNAL)) ?? [];
+const setJournal = (titles: string[]) => setMeta(JOURNAL, titles);
+const ROW_STORES = ['yterms', 'ytermMeta', 'ykanji', 'ykanjiMeta', 'ytags', 'media'] as const;
+
+/** Titles that have rows in a store, whether or not a dictionary is listed for them. */
+async function titlesIn(store: string): Promise<string[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const out: string[] = [];
+    const req = db.transaction(store).objectStore(store).index('dict').openKeyCursor(null, 'nextunique');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { const c = req.result; if (!c) { resolve(out); return; } out.push(String(c.key)); c.continue(); };
+  });
+}
+
+/**
+ * Clears away what interrupted imports left behind. Run once when the app starts.
+ *  - Rows of a dictionary whose import never finished (the app was closed, or it crashed): they
+ *    belong to no listed dictionary, are never shown, and only take space.
+ *  - Rows doubled up under a listed dictionary by importing it again over such leftovers (older
+ *    versions allowed that): the surplus, which is the older rows, is removed.
+ * Returns the titles whose import has to be done again, and those that were repaired.
+ */
+export async function recoverInterruptedImports(): Promise<{ removed: string[]; repaired: string[] }> {
+  const db = await openDb();
+  const listed = await listDictionaries();
+  const known = new Set(listed.map((d) => d.title));
+  const stray = new Set<string>((await journal()).filter((t) => !active.has(t)));
+  for (const store of ROW_STORES) for (const t of await titlesIn(store)) if (!known.has(t) && !active.has(t)) stray.add(t);
+  const removed: string[] = [];
+  for (const t of stray) {
+    if (known.has(t)) {
+      // Noted as importing but listed: it finished, and only the note was left.
+      continue;
+    }
+    await deleteDictionary(t);
+    removed.push(t);
+  }
+  if ((await journal()).some((t) => !active.has(t))) await setJournal((await journal()).filter((t) => active.has(t)));
+
+  const repaired: string[] = [];
+  const counted: [string, keyof DictionaryRecord['counts']][] = [['yterms', 'terms'], ['ytermMeta', 'termMeta'], ['ykanji', 'kanji'], ['ykanjiMeta', 'kanjiMeta']];
+  for (const d of listed) {
+    if (active.has(d.title)) continue;
+    for (const [store, field] of counted) {
+      const have = await promisify(db.transaction(store).objectStore(store).index('dict').count(IDBKeyRange.only(d.title)));
+      let surplus = have - (d.counts?.[field] ?? have);
+      if (surplus <= 0) continue;
+      if (!repaired.includes(d.title)) repaired.push(d.title);
+      // The leftovers were written first, so they are the rows with the lowest ids.
+      while (surplus > 0) {
+        const tx = db.transaction(store, 'readwrite');
+        const keys = await promisify(tx.objectStore(store).index('dict').getAllKeys(IDBKeyRange.only(d.title), Math.min(surplus, 5000)));
+        for (const k of keys) tx.objectStore(store).delete(k);
+        await txDone(tx);
+        if (!keys.length) break;
+        surplus -= keys.length;
+        await yieldToUi();
+      }
+    }
+  }
+  return { removed, repaired };
+}
+
 export async function listDictionaries(): Promise<DictionaryRecord[]> {
   const db = await openDb();
   return (await promisify(db.transaction('dictionaries').objectStore('dictionaries').getAll())) as DictionaryRecord[];
@@ -127,8 +196,28 @@ export async function importYomitanDictionary(file: Blob, onProgress: ImportProg
   }
   const dict = index.title;
 
-  const existing = await listDictionaries();
-  if (existing.some((d) => d.title === dict)) await deleteDictionary(dict, onProgress);
+  // Whatever is stored under this title goes first: an installed copy, or rows left by an import
+  // that never finished (those have no entry in the list, but would double up with the new ones).
+  await deleteDictionary(dict, onProgress);
+  // The title is noted while its rows are being written: if the app is closed before the end,
+  // the next start finds the note and clears the half-imported rows away.
+  active.add(dict);
+  await setJournal([...(await journal()).filter((t) => t !== dict), dict]);
+  try {
+    return await writeDictionary(dict, version, index, indexName, prefix, names, zip, onProgress);
+  } finally {
+    active.delete(dict);
+    // Reached on success and on failure alike. After a failure the rows are removed here; if the
+    // app is closed instead, the note is still there for the next start.
+    const done = (await listDictionaries()).some((d) => d.title === dict);
+    if (!done) await deleteDictionary(dict).catch(() => {});
+    await setJournal((await journal()).filter((t) => t !== dict));
+  }
+}
+
+async function writeDictionary(
+  dict: string, version: number, index: DictionaryIndex, indexName: string, prefix: string, names: string[], zip: Uint8Array, onProgress: ImportProgress,
+): Promise<DictionaryRecord> {
 
   const banks = names
     .filter((n) => n.startsWith(prefix))
