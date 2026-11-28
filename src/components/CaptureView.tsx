@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, scan, settings, showToast, view } from '../store';
-import { installDictionaries } from '../lib/db';
+import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, openImage, openPdfFile, openText } from '../scanActions';
 import { isAndroid } from '../lib/anki';
 import { isNative, readClipboardText } from '../lib/native';
 
-const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
+/** The browser was asked to save data: big downloads then wait for a tap. */
+const saveData = () => !!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
 
 function fmtMB(n: number) {
   return (n / 1e6).toFixed(1) + ' MB';
@@ -130,9 +131,8 @@ function DictionaryCard() {
     setError(null);
     setProgress({ stage: 'Starting', done: 0, total: 0 });
     try {
-      await installDictionaries(BASE, (stage, done, total) => setProgress({ stage, done, total }));
+      await installStarterDictionaries((stage, done, total) => setProgress({ stage, done, total }));
       await refreshDicts();
-      showToast('Dictionary installed', 'ok');
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
@@ -140,14 +140,15 @@ function DictionaryCard() {
     }
   };
 
-  // In the Android app the dictionary files are inside the APK: import them right away.
-  useEffect(() => { if (isNative() && d !== null && !installed && !progress && !error) install(); }, [d === null, installed]);
+  // Nothing to set up by hand: the dictionary installs itself on first run (in the Android app
+  // its files are inside the APK; in a browser they are downloaded, unless it is saving data).
+  useEffect(() => { if ((isNative() || !saveData()) && d !== null && !installed && !progress && !error) install(); }, [d === null, installed]);
 
   if (d === null || (installed && !progress)) return null;
   return (
     <div class="card notice">
       <h2>Dictionary</h2>
-      {!installed && <p class="muted small">JMdict + KANJIDIC2 · 10 MB · offline</p>}
+      {!installed && !progress && <p class="muted small">JMdict + KANJIDIC2 · 10 MB · offline</p>}
       {progress ? (
         <div>
           <div class="progress-label">
@@ -173,7 +174,10 @@ function DictionaryCard() {
 function OcrCard() {
   const s = ocrState.value;
   const engine = settings.value.ocr.engine;
+  // The reader loads itself too, so the first photo doesn't wait for it.
+  useEffect(() => { if (engine !== 'cloud' && s.state === 'idle' && (isNative() || !saveData())) ensureOcrEngine().catch(() => {}); }, [engine]);
   if (engine === 'cloud') return <p class="muted small center">OCR: Cloud Vision</p>;
+  if (s.state === 'ready') return null;
   return (
     <div class="card subtle">
       <div class="row space">
@@ -185,7 +189,6 @@ function OcrCard() {
             {isNative() ? 'Load' : 'Get · 31 MB'}
           </button>
         )}
-        {s.state === 'ready' && <span class="badge ok">✓</span>}
         {s.state === 'error' && (
           <button class="button small" onClick={() => ensureOcrEngine().catch(() => {})}>
             Retry

@@ -217,15 +217,17 @@ export function rebuild() {
   // A box that has been read owns the characters it read: other lines lose the characters lying
   // on one of them. (Deciding by the box's own reading means a character on the box's edge ends
   // up in exactly one place, never in both and never in neither.)
-  for (const a of page.areas) {
+  // Where boxes overlap, the newer one wins: an older box keeps what is left of its text.
+  for (const [ai, a] of page.areas.entries()) {
     const own = page.areaReads.get(a.id);
     if (!own) continue;
+    const newer = new Set(page.areas.slice(ai + 1).flatMap((b) => [...(page.areaReads.get(b.id) ?? [])].map((k) => k.split('~')[0])));
     const cells = all.filter((l) => own.has(l.key!)).flatMap((l) => charCells(l).map((c) => [0, 2, 4, 6].map((i) => ({ x: c[i], y: c[i + 1] }))));
     if (!cells.length) continue;
     const xs = cells.flat().map((p) => p.x), ys = cells.flat().map((p) => p.y);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const taken = (c: Point) => c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1 && cells.some((q) => pointInQuad(c, q));
-    all = all.flatMap((l) => (own.has(l.key!) ? [l] : trimLine(l, (c) => !taken(c))));
+    all = all.flatMap((l) => (own.has(l.key!) || newer.has(l.key!.split('~')[0]) ? [l] : trimLine(l, (c) => !taken(c))));
   }
   const processed = checkRuby(processFurigana(all, settings.value.display.furigana));
   let lines = arrange(processed, withPieces(page.sections, processed));
@@ -619,12 +621,13 @@ export function resetSections() {
 // --- Area (section box) actions --------------------------------------------------------------
 
 /**
- * Creates a section box from a drawn rectangle; it replaces every older box it touches.
+ * Creates a section box from a drawn rectangle. Where it overlaps older boxes it takes the text;
+ * they keep the rest of theirs. Only a box it mostly covers is removed.
  * The box is read on its own right away (in the background; the box is usable meanwhile).
  */
 export function createArea(rect: Rect): { area: Area; reading: Promise<void> } {
   const a: Area = { id: `u${++page.seq}`, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2, w: rect.w, h: rect.h, angle: 0 };
-  for (const o of page.areas) if (areasIntersect(o, a)) dropArea(o.id);
+  for (const o of [...page.areas]) if (areaOverlap(o, a) >= COVERED) dropArea(o.id);
   page.areas.push(a);
   rebuild();
   return { area: a, reading: readArea(a.id) };
@@ -633,10 +636,12 @@ export function createArea(rect: Rect): { area: Area; reading: Promise<void> } {
 /** Moves / stretches / rotates a section box, and reads it again. */
 export function updateArea(id: string, geom: Omit<Area, 'id'>) {
   page.areas = page.areas.map((a) => (a.id === id ? { ...geom, id } : a));
-  // A box dragged over older boxes replaces them.
+  // The box being handled counts as the newest: it wins any overlap. A box it mostly covers goes.
   const me = page.areas.find((a) => a.id === id);
-  // Dragged mostly over another box: that one goes (a slight touch while stretching doesn't).
-  if (me) for (const o of page.areas) if (o.id !== id && (areaOverlap(o, me) >= 0.3 || areaOverlap(me, o) >= 0.3)) dropArea(o.id);
+  if (me) {
+    page.areas = [...page.areas.filter((a) => a.id !== id), me];
+    for (const o of [...page.areas]) if (o.id !== id && areaOverlap(o, me) >= COVERED) dropArea(o.id);
+  }
   rebuild(); // show the new geometry now, even while an earlier read is still running
   void readArea(id);
 }
@@ -654,6 +659,8 @@ function dropArea(id: string) {
   page.areaReads.delete(id);
 }
 
+/** A box this much under a newer one has nothing useful left. */
+const COVERED = 0.6;
 const areaJobs = new Map<string, Promise<void>>();
 const areaDirty = new Set<string>();
 

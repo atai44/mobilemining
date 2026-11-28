@@ -4,10 +4,13 @@
 //   JMdict_e.gz      -> public/dict/jmdict.json.gz   (terms)
 //   kanjidic2.xml.gz -> public/dict/kanjidic.json.gz (kanji)
 //                    -> public/dict/tags.json        (JMdict entity descriptions)
+//   Kanjium accents  -> public/dict/pitch.zip       (pitch accents, as a Yomitan dictionary)
 //
-// Sources are the official EDRDG files (CC BY-SA 4.0). They are cached in .cache/.
+// Sources are the official EDRDG files and Kanjium's pitch accent list (all CC BY-SA 4.0).
+// They are cached in .cache/.
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { zipSync, strToU8 } from 'fflate';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +21,7 @@ const outDir = join(root, 'public', 'dict');
 const SOURCES = {
   jmdict: { url: 'https://www.edrdg.org/pub/Nihongo/JMdict_e.gz', file: 'JMdict_e.gz' },
   kanjidic: { url: 'https://www.edrdg.org/kanjidic/kanjidic2.xml.gz', file: 'kanjidic2.xml.gz' },
+  pitch: { url: 'https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt', file: 'kanjium-accents.txt' },
 };
 
 async function exists(p) {
@@ -175,6 +179,31 @@ async function buildKanjidic() {
   return out;
 }
 
+/** Kanjium's "word<TAB>reading<TAB>positions" list as a Yomitan pitch dictionary (a zip). */
+async function buildPitch(version) {
+  const rows = [];
+  for (const line of (await readFile(await download(SOURCES.pitch), 'utf8')).split('\n')) {
+    const [word, reading, pos] = line.trim().split('\t');
+    if (!word || pos === undefined) continue;
+    const pitches = pos.split(',').map((p) => Number(p.replace(/\(.*?\)/g, ''))).filter((n) => Number.isInteger(n) && n >= 0).map((position) => ({ position }));
+    if (pitches.length) rows.push([word, 'pitch', { reading: reading || word, pitches }]);
+  }
+  const files = {
+    'index.json': strToU8(JSON.stringify({
+      title: PITCH_TITLE, revision: version, format: 3, author: 'Kanjium (mifunetoshiro)',
+      url: 'https://github.com/mifunetoshiro/kanjium', attribution: 'Pitch accents from Kanjium, CC BY-SA 4.0',
+      description: 'Pitch accent positions.',
+    })),
+  };
+  const BANK = 20000;
+  for (let i = 0; i < rows.length; i += BANK) files[`term_meta_bank_${i / BANK + 1}.json`] = strToU8(JSON.stringify(rows.slice(i, i + BANK)));
+  const zip = zipSync(files, { level: 9 });
+  await writeFile(join(outDir, 'pitch.zip'), zip);
+  console.log(`Pitch: ${rows.length} entries, pitch.zip (${(zip.length / 1e6).toFixed(1)} MB)`);
+  return { file: 'pitch.zip', size: zip.length, count: rows.length, title: PITCH_TITLE };
+}
+const PITCH_TITLE = 'Pitch accent (Kanjium)';
+
 await mkdir(cacheDir, { recursive: true });
 await mkdir(outDir, { recursive: true });
 
@@ -187,9 +216,11 @@ await writeFile(join(outDir, 'jmdict.json.gz'), jm);
 const kd = gzipSync(JSON.stringify({ format: 1, title: 'KANJIDIC2', version, kanji }), { level: 9 });
 await writeFile(join(outDir, 'kanjidic.json.gz'), kd);
 await writeFile(join(outDir, 'tags.json'), JSON.stringify(tags));
+// The pitch list is an extra: a failed download must not stop a deploy.
+const pitch = await buildPitch(version).catch((e) => { console.warn(`No pitch dictionary: ${e.message}`); return null; });
 await writeFile(
   join(outDir, 'manifest.json'),
-  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length } } }, null, 1),
+  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}) } }, null, 1),
 );
 console.log(`Wrote jmdict.json.gz (${(jm.length / 1e6).toFixed(1)} MB), kanjidic.json.gz (${(kd.length / 1e6).toFixed(1)} MB)`);
 

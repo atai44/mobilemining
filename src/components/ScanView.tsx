@@ -814,7 +814,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
           </div>
         </div>
       ) : (
-        <div ref={readerRef} class={`reader ${d.vertical ? 'vertical' : ''}`} lang="ja" style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} data-testid="reader">
+        <div ref={readerRef} class={`reader ${d.vertical && !lookupPanel.value ? 'vertical' : ''}`} lang="ja" style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} data-testid="reader">
           {empty && !s.busy && <p class="muted small placeholder">{s.error ? s.error : 'No text'}</p>}
           {empty && s.busy && <p class="muted small placeholder">Reading…</p>}
           {lines.map((ln) => (

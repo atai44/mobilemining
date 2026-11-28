@@ -115,8 +115,10 @@ await shot('01-capture');
 
 // 1. Install the built-in dictionary
 const t0 = Date.now();
-await page.click('[data-testid=install-dict]');
-await page.waitForFunction(() => !document.querySelector('.card.notice'), null, { timeout: 240_000 });
+// (it installs itself on first run, with the bundled pitch accent dictionary)
+await page.waitForSelector('.card.notice', { timeout: 20_000 }).catch(() => {});
+check(!(await page.$('[data-testid=install-dict]')), 'the dictionary installs itself on first run');
+await page.waitForFunction(() => !document.querySelector('.card.notice'), null, { timeout: 300_000 });
 console.log(`  dictionary installed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
 // 2. AnkiConnect: auto-connects when selected
@@ -518,6 +520,7 @@ await page.waitForTimeout(300);
 check(!(await page.$('[data-testid=dict-panel]')) && !(await page.$('[data-testid=ocr-progress]')), 'tapping empty photo closes the panel without re-reading');
 await tapChar('読');
 check(hlCount.length === 3 && hlCount[0] === String(yomuIdx), `looked-up word highlighted on the photo (${hlCount.join(',')})`);
+await page.waitForSelector('[data-testid=popup] img.gloss-image[src^="blob:"]', { timeout: 5000 }).catch(() => {});
 const popupInfo = await page.$eval('[data-testid=popup]', (el) => ({
   text: el.innerText,
   img: el.querySelector('img.gloss-image')?.getAttribute('src') ?? '',
@@ -589,15 +592,17 @@ await shot('08b-zoomed');
   await page.mouse.move(old.x - 20, old.y - 20); await page.mouse.down(); await page.mouse.move(old.x + 120, old.y + 140, { steps: 5 }); await page.mouse.up();
   await page.waitForTimeout(400);
   const nBoxes = () => page.$eval('[data-testid=image-reader] svg.overlay', (e) => Number(e.dataset.areas));
-  check((await nBoxes()) === 1, `a new box replaces an older box it only partly covers (${await nBoxes()} box)`);
+  check((await nBoxes()) === 2, `an older box that a new box only partly covers stays (${await nBoxes()} boxes)`);
   const h = await page.$eval('[data-handle="edge-10"]', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
-  const wa = await w();
+  const wNew = () => page.$$eval('[data-area] polygon.area-box', (els) => els[els.length - 1].getBoundingClientRect().width);
+  const wa = await wNew();
   await page.mouse.move(h.x, h.y); await page.mouse.down(); await page.mouse.move(h.x - 50, h.y, { steps: 4 }); await page.mouse.up();
   await page.waitForTimeout(250);
-  check((await w()) > wa + 30, 'the new box\'s handles respond');
+  check((await wNew()) > wa + 30, 'the new box\'s handles respond');
   // A small box, still selected: drawing a bigger box that starts on it replaces it (its handles don't catch the drag)
   {
     await page.click('[data-testid=area-delete]');
+    const n0 = await nBoxes(); // the older box from before is still there
     const ids = () => page.$$eval('[data-area]', (els) => els.map((e) => e.dataset.area));
     const z = { x: r.x + r.w * 0.15, y: r.y + r.h * 0.55 };
     await page.click('[data-testid=select-area]');
@@ -608,7 +613,7 @@ await shot('08b-zoomed');
     await page.mouse.move(z.x + 20, z.y + 20); await page.mouse.down(); await page.mouse.move(z.x + 180, z.y + 160, { steps: 6 }); await page.mouse.up();
     await page.waitForTimeout(400);
     const after = await ids();
-    check(!!smallId && after.length === 1 && after[0] !== smallId && (await nBoxes()) === 1, `drawing over a small selected box replaces it (${smallId} → ${after.join(', ')})`);
+    check(!!smallId && after.length === 1 && after[0] !== smallId && (await nBoxes()) === n0 + 1, `drawing over a small selected box replaces it (${smallId} → ${after.join(', ')})`);
   }
   await page.click('[data-testid=area-delete]');
   await cdp.detach();
@@ -869,6 +874,26 @@ await shot('09-mined');
   await toText();
   const text = await readerText();
   check(cands[0] === '木' && text.includes('吾輩は木である'), `handwritten character recognized and put in the text (${cands.slice(0, 4).join(' ')}; ${text.split('\n')[0]})`);
+}
+
+// 17. Correcting a kana: its small / voiced forms are always offered; any character can be typed in
+{
+  await ocr('horizontal.png');
+  await tapChar('っ');
+  const offered = await page.$$eval('[data-testid=alt-scroll] .alt', (e) => e.map((x) => x.textContent));
+  check(offered.includes('つ') && offered.includes('づ'), `a small kana offers its full-size and voiced forms (${offered.join(' ')})`);
+  await page.click('[data-testid=alt-scroll] .alt >> text=つ');
+  await page.waitForFunction(() => document.querySelector('[data-testid=ocr-status]')?.textContent.includes('selected'), null, { timeout: 10_000 }).catch(() => {});
+  await toText();
+  const swapped = await readerText();
+  await tapChar('つ', 1);
+  await page.click('[data-testid=type-open]');
+  await page.fill('[data-testid=type-input]', 'っ');
+  await page.press('[data-testid=type-input]', 'Enter');
+  await page.waitForTimeout(500);
+  await toText();
+  const typed = await readerText();
+  check(swapped.includes('読まなかつた') && typed.includes('読まなかった'), `picked from the row, then typed back in (${swapped.split('\n').pop()} → ${typed.split('\n').pop()})`);
 }
 
 await browser.close();

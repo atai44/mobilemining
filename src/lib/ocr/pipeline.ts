@@ -296,7 +296,7 @@ export function recTensor(src: RGBAImage, quad: [Point, Point, Point, Point]): T
 }
 
 /** CTC greedy decode, keeping the top alternatives for each emitted character. `t` is the emitting timestep. */
-export function ctcDecode(out: Tensor, dict: string[], altCount = 5): (OcrChar & { t: number })[] {
+export function ctcDecode(out: Tensor, dict: string[], altCount = 12): (OcrChar & { t: number })[] {
   const [, T, C] = out.dims;
   const d = out.data;
   const chars: (OcrChar & { t: number })[] = [];
@@ -317,7 +317,8 @@ export function ctcDecode(out: Tensor, dict: string[], altCount = 5): (OcrChar &
         }
       }
       const ch: OcrChar & { t: number } = { c: dict[best] ?? '', p: bestP, t };
-      const alts = top.map((a) => ({ c: dict[a.c] ?? '', p: a.p })).filter((a) => a.c.trim());
+      // The five likeliest whatever their score, then anything else the model gives 5% or more.
+      const alts = top.filter((a, i) => i < 5 || a.p >= 0.05).map((a) => ({ c: dict[a.c] ?? '', p: a.p })).filter((a) => a.c.trim());
       if (alts.length) ch.alts = alts;
       chars.push(ch);
     }

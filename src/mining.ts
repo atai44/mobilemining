@@ -1,13 +1,14 @@
 // Creating cards from a lookup: sentence context (with photo furigana), marker values,
 // image, and sending according to the configured Anki method.
 import { extractSentence, type TermResult } from './lib/lookup';
-import { ankiMobileUrl, buildMarkerValues, isAndroid, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
+import { ankiMobileUrl, buildMarkerValues, client, createMobileMiningModel, isAndroid, MM_FIELDS, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
+import { AnkiDroidClient } from './lib/native';
 import { saveNote, tagDescriptions, type MinedNote } from './lib/db';
 import type { ImageMode } from './lib/settings';
 import { cropImage } from './scanActions';
 import { installedDictionaries, occurrenceFreqDicts } from './dictionaries';
 import { scopeDictionaryCss } from './lib/yomitan/render';
-import { scan, settings, type Scan } from './store';
+import { scan, settings, updateSettings, type Scan } from './store';
 
 export interface MiningContext {
   sentence: string;
@@ -45,6 +46,34 @@ export async function markerValues(result: TermResult, ctx: { sentence: string; 
   return buildMarkerValues(result, { ...ctx, tags: await tagDescriptions(), occurrenceFreqDicts: occurrenceFreqDicts(), styles });
 }
 
+/** Deck used when none was chosen. */
+export const DEFAULT_DECK = 'MobileMining';
+
+/**
+ * Makes adding work without any setup: asks AnkiDroid for access if it wasn't given yet, and when
+ * no deck or note type was chosen, creates (or reuses) the MobileMining deck and note type and
+ * remembers them. A choice made in Settings is never touched.
+ */
+export async function ensureAnkiSetup(): Promise<void> {
+  const a = settings.value.anki;
+  if (!usesApi(settings.value) || (a.deck && a.model)) return;
+  const c = client(settings.value);
+  if (c instanceof AnkiDroidClient) {
+    const ok = await c.version().then(() => true, () => false);
+    if (!ok && (await c.requestPermission()).permission !== 'granted') throw new Error('AnkiDroid did not allow access');
+  }
+  let deck = a.deck, model = a.model;
+  if (!deck) {
+    if (!(await c.deckNames()).includes(DEFAULT_DECK)) await c.createDeck(DEFAULT_DECK);
+    deck = DEFAULT_DECK;
+  }
+  if (!model) model = await createMobileMiningModel(settings.value);
+  updateSettings((s) => {
+    s.anki.deck = deck;
+    if (!s.anki.model) { s.anki.model = model; s.anki.fields = { ...MM_FIELDS }; }
+  });
+}
+
 export interface MineOutcome { note: MinedNote; sent: SendResult | null; error: string | null }
 
 /** Saves a card locally and sends it with the configured method. */
@@ -78,7 +107,8 @@ export async function mineTerm(
   if (error) return { note, sent, error };
   if (usesApi(st)) {
     try {
-      sent = await sendToAnkiConnect(st, note, force);
+      await ensureAnkiSetup();
+      sent = await sendToAnkiConnect(settings.value, note, force);
       note.status = 'added';
       note.ankiNoteId = sent.noteId;
     } catch (e) {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Definition, TermResult } from '../lib/lookup';
 import { getKanji, tagDescriptions, type Kanji } from '../lib/db';
-import { furiganaSegments, isKanji } from '../lib/kana';
+import { furiganaSegments, isKanji, kanaVariants } from '../lib/kana';
 import { audioUrl, findDuplicates, usesApi, viewNote } from '../lib/anki';
 import { checkAudio, playAudio, type AudioStatus } from '../lib/audio';
 import { HandwritePad } from './HandwritePad';
@@ -32,6 +32,8 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
   const ref = useRef<HTMLDivElement>(null);
   const [kanji, setKanji] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState('');
   const [tags, setTags] = useState<Record<string, string>>({});
   const [anki, setAnki] = useState<Record<string, AnkiState>>({});
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number; width: number } | null>(null);
@@ -113,6 +115,10 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
   const meta = s.meta[index];
   const tapped = s.text[index];
 
+  // The reader's other guesses, then the kana's small/voiced forms and look-alikes not among them.
+  const candidates: { c: string; p?: number }[] = meta ? [...(meta.alts ?? [])] : [];
+  if (meta) for (const c of kanaVariants(tapped)) if (!candidates.some((a) => a.c === c)) candidates.push({ c });
+
   const replaceChar = (c: string) => {
     correctChar(index, c);
     onRelookup();
@@ -152,14 +158,24 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
       {!nested && meta && s.canvas ? (
         <div class="ocr-alts">
           <span class="muted small" data-testid="ocr-status"><b lang="ja">{tapped}</b> {meta.fixed === 'user' ? 'selected' : meta.fixed === 'furigana' ? 'furigana' : `${Math.round(meta.p * 100)}%`}</span>
-          {(meta.alts ?? []).map((a) => (
-            <button key={a.c} class="alt" lang="ja" onClick={() => replaceChar(a.c)} title={`${Math.round(a.p * 100)}%`}>
-              {a.c}
-            </button>
-          ))}
-          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => setWriting(!writing)} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open">✎</button>
+          {/* What else it might be, likeliest first, then the kana's other forms; scrolls sideways */}
+          <div class="alt-scroll" data-testid="alt-scroll">
+            {candidates.map((a) => (
+              <button key={a.c} class={`alt${a.p === undefined ? ' variant' : ''}`} lang="ja" onClick={() => replaceChar(a.c)} title={a.p === undefined ? undefined : `${Math.round(a.p * 100)}%`}>
+                {a.c}
+              </button>
+            ))}
+          </div>
+          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => { setTyping(false); setWriting(!writing); }} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open">✎</button>
+          <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open">⌨</button>
         </div>
       ) : null}
+      {!nested && typing && meta && (
+        <form class="type-char" onSubmit={(e) => { e.preventDefault(); const v = Array.from(typed.trim().normalize('NFC')); if (v.length) { setTyping(false); setTyped(''); replaceChar(v.join('')); } }}>
+          <input lang="ja" autoFocus value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} aria-label="Replacement" data-testid="type-input" />
+          <button class="button primary" type="submit" disabled={!typed.trim()}>OK</button>
+        </form>
+      )}
       {!nested && writing && meta && <HandwritePad onPick={(c) => { setWriting(false); replaceChar(c); }} onClose={() => setWriting(false)} />}
       {kanji ? (
         <KanjiCard c={kanji} onBack={() => setKanji(null)} />

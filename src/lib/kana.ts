@@ -146,3 +146,30 @@ export function rubyHtml(expression: string, reading: string): string {
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
+
+// --- Look-alikes offered when correcting a misread character -----------------------------------
+
+const SMALL_KANA = 'あぁいぃうぅえぇおぉつっやゃゆゅよょわゎかゕけゖアァイィウゥエェオォツッヤャユュヨョワヮカヵケヶ';
+const LOOKALIKES = ['ー一', 'ニ二', 'カ力', 'ロ口', 'エ工', 'タ夕', 'ト卜', 'ハ八', 'へヘ', 'りリ', 'ペぺ', 'べベ', 'ソン', 'シツ', 'クワ', 'チテ', 'ぬめ', 'れわね', 'るろ', 'はほ', 'さき', 'こに', 'いり'];
+
+/**
+ * Characters a kana (or a kanji shaped like one) is commonly confused with: its small / full-size
+ * form, its voiced (゛) and half-voiced (゜) forms, then other look-alikes. Never includes `c`.
+ */
+export function kanaVariants(c: string): string[] {
+  const out: string[] = [];
+  const add = (x: string) => { if (x && x !== c && Array.from(x).length === 1 && !out.includes(x)) out.push(x); };
+  const size = (x: string) => { const i = SMALL_KANA.indexOf(x); return i < 0 ? '' : SMALL_KANA[i ^ 1]; };
+  if (/[\u3041-\u3096\u30a1-\u30fa]/.test(c)) {
+    const plain = c.normalize('NFD')[0];
+    const full = SMALL_KANA.indexOf(plain) % 2 === 1 ? size(plain) : plain;
+    for (const b of [full, size(full)]) {
+      if (!b) continue;
+      add(b);
+      for (const mark of ['\u3099', '\u309a']) add((b + mark).normalize('NFC'));
+    }
+  }
+  const plain = c.normalize('NFD')[0];
+  for (const g of LOOKALIKES) if (g.includes(c) || g.includes(plain)) for (const x of g) add(x);
+  return out;
+}

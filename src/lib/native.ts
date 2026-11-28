@@ -17,7 +17,8 @@ interface AnkiDroidPlugin {
   addNote(o: { model: string; deck: string; fields: Record<string, string>; tags: string[] }): Promise<{ id: string }>;
   updateNote(o: { id: string; model: string; fields: Record<string, string> }): Promise<void>;
   addMedia(o: { name: string; ext: string; kind: 'image' | 'audio'; data: string }): Promise<{ tag: string; name: string }>;
-  open(): Promise<void>;
+  /** Brings AnkiDroid to the front; with a search, in its card browser showing the matches. */
+  open(o?: { search?: string }): Promise<void>;
 }
 
 export const AnkiDroid = registerPlugin<AnkiDroidPlugin>('AnkiDroid');
@@ -112,8 +113,9 @@ export class AnkiDroidClient {
     return null;
   }
 
-  async guiBrowse(_query: string): Promise<number[]> { await AnkiDroid.open(); return []; }
-  async guiEditNote(_note: number): Promise<null> { await AnkiDroid.open(); return null; }
+  /** AnkiDroid can be opened on a browser search, not on one note's editor: both show the note. */
+  async guiBrowse(query: string): Promise<number[]> { await AnkiDroid.open({ search: query }); return []; }
+  async guiEditNote(note: number): Promise<null> { await AnkiDroid.open({ search: `nid:${note}` }); return null; }
 }
 
 /** POSTs JSON with the app's native HTTP client (no CORS, plain http allowed). */

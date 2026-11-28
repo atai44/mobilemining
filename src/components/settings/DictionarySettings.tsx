@@ -1,11 +1,9 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { dictErrors, dictProgress, dicts, refreshDicts, settings, showToast, updateSettings } from '../../store';
-import { installDictionaries } from '../../lib/db';
 import { BUILTIN_JMDICT, BUILTIN_KANJIDIC } from '../../lib/settings';
 import { deleteDictionary, importYomitanDictionary } from '../../lib/yomitan/importer';
-import { installedDictionaries, refreshDictionaries } from '../../dictionaries';
+import { installedDictionaries, installStarterDictionaries, refreshDictionaries } from '../../dictionaries';
 
-const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
 
 const KIND_LABEL: Record<string, string> = { terms: 'terms', freq: 'frequency', pitch: 'pitch accent', ipa: 'IPA', kanji: 'kanji', 'kanji-freq': 'kanji frequency' };
 
@@ -47,7 +45,7 @@ export function DictionarySettings() {
 
   const installBuiltin = async () => {
     try {
-      await installDictionaries(BASE, (stage, done, total) => setProgress({ stage, done, total }));
+      await installStarterDictionaries((stage, done, total) => setProgress({ stage, done, total }));
       await refreshDicts();
       showToast('Installed', 'ok');
     } catch (e) {

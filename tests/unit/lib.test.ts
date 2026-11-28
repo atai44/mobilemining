@@ -122,3 +122,16 @@ describe('extractSentence', () => {
     expect(extractSentence(t, 12).sentence).toBe('彼は「もう帰る。」と言った。');
   });
 });
+
+describe('kanaVariants', () => {
+  it('offers the small, voiced and half-voiced forms', async () => {
+    const { kanaVariants } = await import('../../src/lib/kana');
+    expect(kanaVariants('つ').slice(0, 2)).toEqual(['づ', 'っ']);
+    expect(kanaVariants('っ')).toEqual(expect.arrayContaining(['つ', 'づ']));
+    expect(kanaVariants('は')).toEqual(expect.arrayContaining(['ば', 'ぱ']));
+    expect(kanaVariants('バ')).toEqual(expect.arrayContaining(['ハ', 'パ', '八']));
+    expect(kanaVariants('ー')).toEqual(['一']);
+    expect(kanaVariants('漢')).toEqual([]);
+    for (const c of 'つっはバー') expect(kanaVariants(c)).not.toContain(c);
+  });
+});

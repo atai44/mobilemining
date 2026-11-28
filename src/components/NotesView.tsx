@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { deleteNote, listNotes, saveNote, type MinedNote } from '../lib/db';
 import { client, MM_FIELDS, notesToTsv, sendToAnkiConnect, usesApi, viewNote } from '../lib/anki';
 import { saveFile } from '../lib/native';
+import { ensureAnkiSetup } from '../mining';
 import { settings, showToast } from '../store';
 
 export function NotesView() {
@@ -15,7 +16,8 @@ export function NotesView() {
 
   const send = async (n: MinedNote) => {
     try {
-      n.ankiNoteId = (await sendToAnkiConnect(st, n)).noteId;
+      await ensureAnkiSetup();
+      n.ankiNoteId = (await sendToAnkiConnect(settings.value, n)).noteId;
       n.status = 'added';
       n.error = undefined;
     } catch (e) {

@@ -1,6 +1,7 @@
 package io.github.atai44.mobilemining;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.util.Base64;
 
 import com.getcapacitor.JSArray;
@@ -165,10 +166,25 @@ public class AnkiDroidPlugin extends Plugin {
         });
     }
 
-    /** Brings AnkiDroid to the front. */
+    /**
+     * Brings AnkiDroid to the front. With "search" (e.g. nid:123), opens its card browser on that
+     * search (AnkiDroid's anki://x-callback-url/browser link); older versions just open.
+     */
     @PluginMethod
     public void open(PluginCall call) {
         String pkg = AnkiDroidBridge.ankiPackage(getContext());
+        String search = call.getString("search", "");
+        if (pkg != null && search != null && !search.isEmpty()) {
+            try {
+                Uri uri = new Uri.Builder().scheme("anki").authority("x-callback-url").path("/browser").appendQueryParameter("search", search).build();
+                Intent view = new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(view);
+                call.resolve();
+                return;
+            } catch (Exception e) {
+                // no such link in this AnkiDroid: open the app instead
+            }
+        }
         Intent intent = pkg == null ? null : getContext().getPackageManager().getLaunchIntentForPackage(pkg);
         if (intent == null) {
             call.reject("AnkiDroid is not installed", "NOT_INSTALLED");

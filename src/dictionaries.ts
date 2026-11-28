@@ -1,12 +1,13 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { lookupKeys } from './lib/db';
+import { installDictionaries, lookupKeys, type InstallProgress } from './lib/db';
+import { importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
-import { settings, updateSettings } from './store';
+import { dicts, refreshDicts, settings, updateSettings } from './store';
 
 export const installedDictionaries = signal<DictionaryRecord[]>([]);
 
@@ -40,4 +41,30 @@ export async function lookupAt(text: string[], index: number): Promise<TermResul
     occurrenceFreqDicts: occurrenceFreqDicts(),
     crossLineBreaks: !settings.value.display.hardLineBreaks,
   });
+}
+
+const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
+const PITCH_KEY = 'mobilemining.pitchOffered';
+
+/**
+ * Everything a new user needs to look words up, in one go: JMdict and KANJIDIC2, then the bundled
+ * pitch accent dictionary. The pitch dictionary is only ever installed once, so deleting it sticks.
+ */
+export async function installStarterDictionaries(onProgress: InstallProgress): Promise<void> {
+  if (!dicts.value?.jmdict) {
+    await installDictionaries(BASE, onProgress);
+    await refreshDicts();
+  }
+  let offered = false;
+  try { offered = !!localStorage.getItem(PITCH_KEY); } catch { /* ignore */ }
+  if (offered) return;
+  try {
+    const res = await fetch(BASE + 'dict/pitch.zip', { cache: 'no-cache' });
+    if (!res.ok) return; // not shipped with this build
+    await importYomitanDictionary(await res.blob(), (stage, done, total) => onProgress(`Pitch accents: ${stage}`, done, total));
+    try { localStorage.setItem(PITCH_KEY, '1'); } catch { /* ignore */ }
+    await refreshDictionaries();
+  } catch (e) {
+    console.warn('pitch dictionary', e); // an extra: lookups work without it
+  }
 }
