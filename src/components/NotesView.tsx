@@ -3,6 +3,7 @@ import { deleteNote, listNotes, saveNote, type MinedNote } from '../lib/db';
 import { client, MM_FIELDS, notesToTsv, sendToAnkiConnect, usesApi, viewNote } from '../lib/anki';
 import { saveFile } from '../lib/native';
 import { ensureAnkiSetup } from '../mining';
+import { CardIcon, TrashIcon } from './icons';
 import { refreshSavedScans, savedScans, settings, showToast } from '../store';
 import { openSavedScan } from '../scanActions';
 
@@ -135,9 +136,9 @@ function NoteItem({ n, canSend, onSend, onDelete, onView, onScan }: { n: MinedNo
         {n.error && <div class="error small">{n.error}</div>}
         <div class="row">
           {canSend && n.status !== 'added' && <button class="button small" onClick={onSend} data-testid="note-send">Send</button>}
-          {onView && <button class="button small" onClick={onView} title="View in Anki">📖</button>}
+          {onView && <button class="button small" onClick={onView} title="View in Anki" aria-label="View in Anki"><CardIcon size={18} /></button>}
           {onScan && <button class="button small" onClick={onScan} title="Open the saved scan it came from" data-testid="note-scan">Scan</button>}
-          <button class="button small danger" onClick={() => confirm('Delete?') && onDelete()} title="Delete">🗑</button>
+          <button class="button small danger" onClick={() => confirm('Delete?') && onDelete()} title="Delete" aria-label="Delete"><TrashIcon size={18} /></button>
         </div>
       </div>
     </li>

@@ -85,6 +85,38 @@ export function scanWindow(text: string[], start: number, maxLen = 20, crossSoft
   return out;
 }
 
+/**
+ * A lookup for a tap at `index`. Lookups read forward from the tapped character, which finds a
+ * word only when its first character is tapped. When that finds at most a single character
+ * (the 館 of 図書館 on the next line, the て of 食べて), the characters just before are tried as
+ * the start too, and the longest word that reaches the tapped character wins. Returns where the
+ * word starts along with its results.
+ */
+export async function findAround(
+  text: string[], index: number, look: (start: number) => Promise<TermResult[]>, crossSoftBreaks = false, maxBack = 6,
+): Promise<{ index: number; results: TermResult[] }> {
+  const forward = await look(index);
+  let best = { index, results: forward, length: forward[0]?.length ?? 0 };
+  if (best.length > 1) return best;
+  const starts: number[] = [];
+  for (let i = index; starts.length < maxBack; ) {
+    let j = i - 1;
+    // Back over a single line break, as the forward scan goes over one.
+    if (j > 0 && text[j] === '\n' && crossSoftBreaks && text[j - 1] !== '\n' && text[j + 1] !== '\n') j--;
+    if (j < 0 || text[j] === '\n' || STOP.has(text[j])) break;
+    starts.push(j);
+    i = j;
+  }
+  const back = await Promise.all(starts.map(look));
+  back.forEach((results, k) => {
+    const top = results[0];
+    if (!top) return;
+    const end = starts[k] + (top.span ?? top.length);
+    if (end > index && top.length > best.length) best = { index: starts[k], results, length: top.length };
+  });
+  return best;
+}
+
 function entryConds(e: Entry): Set<Cond> {
   const s = new Set<Cond>();
   for (const sense of e.s) for (const p of sense.p) {

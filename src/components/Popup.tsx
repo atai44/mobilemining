@@ -5,6 +5,7 @@ import { furiganaSegments, isKanji, kanaVariants } from '../lib/kana';
 import { audioUrl, findDuplicates, usesApi, viewNote } from '../lib/anki';
 import { checkAudio, playAudio, type AudioStatus } from '../lib/audio';
 import { HandwritePad } from './HandwritePad';
+import { CardIcon, KeyboardIcon, PencilIcon, SpeakerIcon } from './icons';
 import { renderGlossaryItem } from '../lib/yomitan/render';
 import { dictionaryTags, lookupYKanji, resolveMediaImages } from '../lib/yomitan/query';
 import type { YKanji, YKanjiMeta } from '../lib/yomitan/types';
@@ -24,13 +25,15 @@ interface Props {
   onClose: () => void;
   onRelookup: () => void;
   onEdit: (r: TermResult) => void;
+  /** The character that was tapped, when the word starts before it: the one the correction row is about. */
+  charIndex?: number;
   /** Text looked up outside the open scan (the search box): used in its place. */
   doc?: Scan;
 }
 
 type AnkiState = { dupes: number[]; added?: number; busy?: boolean };
 
-export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit, doc }: Props) {
+export function Popup({ docked, index, results: initialResults, anchor, onClose, onRelookup, onEdit, doc, charIndex }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [kanji, setKanji] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
@@ -114,15 +117,16 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
   };
 
   const s = doc ?? scan.value!;
-  const meta = s.meta[index];
-  const tapped = s.text[index];
+  const at = charIndex ?? index;
+  const meta = s.meta[at];
+  const tapped = s.text[at];
 
   // The reader's other guesses, then the kana's small/voiced forms and look-alikes not among them.
   const candidates: { c: string; p?: number }[] = meta ? [...(meta.alts ?? [])] : [];
   if (meta) for (const c of kanaVariants(tapped)) if (!candidates.some((a) => a.c === c)) candidates.push({ c });
 
   const replaceChar = (c: string) => {
-    correctChar(index, c);
+    correctChar(at, c);
     onRelookup();
   };
 
@@ -168,8 +172,8 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
               </button>
             ))}
           </div>
-          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => { setTyping(false); setWriting(!writing); }} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open">✎</button>
-          <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open">⌨</button>
+          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => { setTyping(false); setWriting(!writing); }} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open"><PencilIcon size={18} /></button>
+          <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open"><KeyboardIcon size={18} /></button>
         </div>
       ) : null}
       {!nested && typing && meta && (
@@ -263,10 +267,10 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine }: {
         <div class="entry-actions">
           <button class={`icon-button audio ${audio}`} onClick={() => playAudio(url)} disabled={audio === 'missing'} title={audio === 'missing' ? 'No audio' : 'Play audio'} aria-label="Play audio" data-testid="audio-button">🔊</button>
           {canMine && viewId !== undefined && isAnki && (
-            <button class="icon-button" onClick={() => onView(viewId)} title="View note" aria-label="View note" data-testid="view-note">📖</button>
+            <button class="icon-button" onClick={() => onView(viewId)} title="View note" aria-label="View note" data-testid="view-note"><CardIcon /></button>
           )}
           {canMine && (
-            <button class="icon-button" onClick={onEdit} title="Edit" aria-label="Edit card" data-testid="edit-button">✎</button>
+            <button class="icon-button" onClick={onEdit} title="Edit" aria-label="Edit card" data-testid="edit-button"><PencilIcon /></button>
           )}
           {canMine && (
             <button

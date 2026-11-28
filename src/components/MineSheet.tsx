@@ -68,8 +68,8 @@ export function MineSheet({ req, onClose, doc }: { req: MineRequest; onClose: ()
 
   const fieldPreview = api ? st.anki.fields : method === 'ankimobile' ? st.anki.mobile.fields : method === 'ankidroid' ? st.anki.droid.fields : null;
   const preview = (tpl: string) => {
-    if (/\{(image|screenshot|clipboard-image)\}/.test(tpl)) return '🖼 image';
-    if (tpl.includes('{audio}')) return '🔊 audio';
+    if (/\{(image|screenshot|clipboard-image)\}/.test(tpl)) return 'image';
+    if (tpl.includes('{audio}')) return 'audio';
     return fillTemplate(tpl, values ?? {});
   };
 

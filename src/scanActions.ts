@@ -402,6 +402,7 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
   clearPdfPages();
+  pageDirection = null;
   scan.value = null;
   opening.value = name;
   view.value = 'scan';
@@ -442,6 +443,7 @@ export async function showPdfPage(n: number) {
   }
   const { canvas, lines, textChars } = await renderPage(pdf.doc, num);
   const url = await canvasUrl(canvas);
+  pageDirection = null;
   page.session?.cancel();
   page = freshPage();
   checkedOrientation.add(canvas); // PDF pages come the right way up
@@ -468,6 +470,7 @@ export async function openImage(blob: Blob, source = '', saved?: { ref: string; 
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
   clearPdfPages();
+  pageDirection = null;
   scan.value = null;
   opening.value = source || 'photo';
   view.value = 'scan';
@@ -506,6 +509,14 @@ export function openText(text: string, source = '', ref?: string) {
   view.value = 'scan';
 }
 
+/** Text direction chosen for the page on screen (the toolbar's 縦 / 横); the next page starts from the setting again. */
+let pageDirection: Orientation | null = null;
+/** Reads the page again taking its text as vertical or horizontal. */
+export function setPageDirection(o: Orientation) {
+  pageDirection = o;
+  startAnalysis();
+}
+
 /** Starts (or restarts) reading the whole photo in the background. Returns immediately. */
 export function startAnalysis() {
   const s = scan.value;
@@ -513,7 +524,7 @@ export function startAnalysis() {
   page.session?.cancel();
   page = freshPage();
   const canvas = s.canvas;
-  const o = settings.value.ocr;
+  const o = { ...settings.value.ocr, orientation: pageDirection ?? settings.value.ocr.orientation };
   setScan({ progress: { phase: 'models', done: 0, total: 0 }, error: null });
   if (o.engine === 'cloud') {
     page.phase = 'detect';

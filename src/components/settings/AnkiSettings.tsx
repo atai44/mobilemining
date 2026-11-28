@@ -384,7 +384,7 @@ function YomitanImport() {
       {summary && (
         <div class="import-summary small" data-testid="yomitan-summary">
           {summary.notes.map((n) => <div key={n}>✓ {n}</div>)}
-          {summary.warnings.map((w) => <div key={w} class="warn">⚠ {w}</div>)}
+          {summary.warnings.map((w) => <div key={w} class="warn">! {w}</div>)}
         </div>
       )}
     </div>

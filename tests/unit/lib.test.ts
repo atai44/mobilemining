@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deinflect } from '../../src/lib/deinflect';
 import { ankiFurigana, furiganaSegments, normalizeText, toHiragana, isKanji, chars } from '../../src/lib/kana';
-import { extractSentence, findTerms } from '../../src/lib/lookup';
+import { extractSentence, findAround, findTerms } from '../../src/lib/lookup';
 import type { Entry } from '../../src/lib/db';
 import { entryKeys } from '../../src/lib/db';
 
@@ -153,5 +153,31 @@ describe('romajiToHiragana', () => {
     expect(r('hello!')).toBeNull();
     expect(r('日本')).toBeNull();
     expect(r('xq')).toBeNull();
+  });
+});
+
+describe('words split across lines, and taps on the later part of a word', () => {
+  const src = { builtin: lookup, crossLineBreaks: true };
+  const around = (text: string, at: number) => findAround(chars(text), at, (i) => findTerms(chars(text), i, src), true);
+  it('finds every kind of word across a line break when its first character is tapped', async () => {
+    expect((await findTerms(chars('食べ\n物が好き'), 0, src))[0].expression).toBe('食べ物'); // noun
+    expect((await findTerms(chars('勉\n強しました'), 0, src))[0].expression).toBe('勉強'); // noun + する
+    expect((await findTerms(chars('食べなか\nった'), 0, src))[0].expression).toBe('食べる'); // verb
+    expect((await findTerms(chars('すご\nい'), 0, src))[0].expression).toBe('すごい'); // adjective
+    expect((await findTerms(chars('テレ\nビを'), 0, src))[0].expression).toBe('テレビ'); // katakana
+  });
+  it('finds the word when its later part is tapped, also on the next line', async () => {
+    const a = await around('食べ\n物が好き', 3); // 物, after the break
+    expect([a.index, a.results[0].expression]).toEqual([0, '食べ物']);
+    const b = await around('テレ\nビを', 3); // ビ
+    expect([b.index, b.results[0].expression]).toEqual([0, 'テレビ']);
+    const c = await around('毎日食べなかった', 6); // っ, inside the inflection
+    expect([c.index, c.results[0].expression]).toEqual([2, '食べる']);
+  });
+  it('leaves a tap on the start of a word alone', async () => {
+    const a = await around('毎日勉強した', 2);
+    expect([a.index, a.results[0].expression]).toEqual([2, '勉強']);
+    const b = await around('食べ物。勉強', 4); // nothing is read back across punctuation
+    expect(b.index).toBe(4);
   });
 });

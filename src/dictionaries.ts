@@ -3,7 +3,7 @@
 import { signal } from '@preact/signals';
 import { getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
 import { importYomitanDictionary } from './lib/yomitan/importer';
-import { BUILTIN_DICT, findTerms, type TermResult } from './lib/lookup';
+import { BUILTIN_DICT, findAround, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
@@ -23,6 +23,11 @@ export async function refreshDictionaries() {
 
 export function enabledDictionaries(): Set<string> {
   return new Set(settings.value.dictionaries.filter((d) => d.enabled).map((d) => d.name));
+}
+
+/** The word under a tap: where it starts (which can be before the tapped character) and its entries. */
+export function lookupAround(text: string[], index: number): Promise<{ index: number; results: TermResult[] }> {
+  return findAround(text, index, (i) => lookupAt(text, i), !settings.value.display.hardLineBreaks);
 }
 
 /** Occurrence-based frequency dictionaries (higher number = more common). */

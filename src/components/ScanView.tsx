@@ -4,15 +4,16 @@ import { scan, opening, autoLookup, lookupPanel, savedOpen, checkOpen, immersive
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
-  rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, type Area, type PdfHit,
+  rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, setPageDirection, type Area, type PdfHit,
 } from '../scanActions';
 import type { LaidOutLine } from '../lib/ocr/layout';
 import { inArea } from '../lib/areas';
 import type { TermResult } from '../lib/lookup';
-import { lookupAt as dictLookup } from '../dictionaries';
+import { lookupAround } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
+import { CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
 import { knownWords, unknownSpans } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
@@ -29,7 +30,7 @@ export function ScanView() {
   const s = scan.value;
   const [mode, setMode] = useState<Mode>('image');
   // The popup is tied to a (line, character) position so it survives lines being read in the background.
-  const [popup, setPopup] = useState<{ pos: { key: string; ci: number } | null; index: number; results: TermResult[]; anchor: DOMRect } | null>(null);
+  const [popup, setPopup] = useState<{ pos: { key: string; ci: number } | null; index: number; results: TermResult[]; anchor: DOMRect; tapOffset: number } | null>(null);
   const [mine, setMine] = useState<MineRequest | null>(null);
   const [panelSize, setPanelSize] = useState(loadPanelSize); // fraction of the reader's height (or width on wide screens)
   const rootRef = useRef<HTMLDivElement>(null);
@@ -92,9 +93,9 @@ export function ScanView() {
   const lookupAt = async (index: number, anchor: DOMRect) => {
     try {
       const cur = scan.value!;
-      const pos = locate(cur, index);
-      const results = await dictLookup(cur.text, index);
-      setPopup({ pos, index, results, anchor });
+      // The word may start before the tapped character (its later part was tapped).
+      const found = await lookupAround(cur.text, index);
+      setPopup({ pos: locate(cur, found.index), index: found.index, results: found.results, anchor, tapOffset: index - found.index });
     } catch (e) {
       showToast(String((e as Error).message ?? e), 'error');
     }
@@ -148,18 +149,30 @@ export function ScanView() {
             docked
             key={(livePopup.pos ? livePopup.pos.key + ':' + livePopup.pos.ci : livePopup.index) + ':' + livePopup.results.length}
             index={popupIndex}
+            charIndex={popupIndex + livePopup.tapOffset}
             results={livePopup.results}
             anchor={livePopup.anchor}
             onClose={() => (dictOnly ? closeLookupPanel() : setPopup(null))}
             onRelookup={() => {
-              const el = rootRef.current?.querySelector(`[data-i="${popupIndex}"]`);
-              lookupAt(popupIndex, el?.getBoundingClientRect() ?? livePopup.anchor);
+              const at = popupIndex + livePopup.tapOffset;
+              const el = rootRef.current?.querySelector(`[data-i="${at}"]`);
+              lookupAt(at, el?.getBoundingClientRect() ?? livePopup.anchor);
             }}
             onEdit={(r) => setMine({ result: r, index: popupIndex })}
           />
         </div>
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
+      {!lookupPanel.value && (
+        <button
+          class={`eye-toggle ${immersive.value ? 'hidden-menus' : 'shown-menus'}`}
+          onClick={() => { if (immersive.value) reviewFilter.value = null; immersive.value = !immersive.value; }}
+          title={immersive.value ? 'Show the menus' : 'Hide everything but the page'} aria-label={immersive.value ? 'Show the menus' : 'Hide everything but the page'} aria-pressed={immersive.value}
+          data-testid="eye-toggle"
+        >
+          <EyeIcon slash={!immersive.value} />
+        </button>
+      )}
       {savedOpen.value && !lookupPanel.value && <SavedScans />}
       {checkOpen.value && !lookupPanel.value && <CheckSheet />}
       {filter && unknownMarks.value === null && <div class="review-busy" data-testid="review-busy">Checking…</div>}
@@ -242,7 +255,6 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
   const pendingScroll = useRef<{ left: number; top: number } | null>(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
-  const orientation = settings.value.ocr.orientation;
   const lowConf = settings.value.display.highlightLowConfidence;
 
   // Initial zoom: whole page on wide screens, page width on phones.
@@ -449,10 +461,8 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
     return () => cancelAnimationFrame(id);
   }, [highlight?.start]);
 
-  const setOrientation = (o: Orientation) => {
-    updateSettings((st) => (st.ocr.orientation = o));
-    startAnalysis();
-  };
+  // How the page is being read: the direction most of its lines have.
+  const vertical = s.lines.length ? s.lines.filter((l) => l.vertical).length * 2 > s.lines.length : settings.value.ocr.orientation === 'vertical';
 
   const cells = useMemo(
     () => s.geom.map((g, i) => (g ? { i, points: `${g[0]},${g[1]} ${g[2]},${g[3]} ${g[4]},${g[5]} ${g[6]},${g[7]}`, low: lowConf && (s.meta[i]?.p ?? 1) < 0.7 && WORD_CHAR.test(s.text[i] ?? '') } : null)).filter(Boolean) as { i: number; points: string; low: boolean }[],
@@ -466,34 +476,20 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
 
   return (
     <section class="image-reader">
-      <div class="toolbar">
-        <button class={`button small ${draw === 'area' ? 'primary' : ''}`} onClick={() => { setSections(false); setSelArea(null); setDraw(draw === 'area' ? null : 'area'); }} title="New section" data-testid="select-area">
-          ⬚ {draw === 'area' ? 'Drag…' : 'Area'}
-        </button>
-        <button class={`button small ${sections ? 'primary' : ''}`} onClick={() => { setDraw(null); setSections(!sections); }} title="Sections" data-testid="sections">
-          § Sections
-        </button>
-        <button class="button small" onClick={() => rotateScan()} title="Rotate 90°">⟳</button>
-        <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
-        <button class="button small" onClick={() => { setDraw(null); setSections(false); setSelArea(null); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
-        <button class="button small" onClick={() => (checkOpen.value = true)} title="Check against Anki" data-testid="anki-check">✓</button>
-        <select class="small" value={orientation} onChange={(e) => setOrientation((e.target as HTMLSelectElement).value as Orientation)} title="Text direction">
-          <option value="auto">Auto</option>
-          <option value="horizontal">横</option>
-          <option value="vertical">縦</option>
-        </select>
-        <span class="spacer" />
+      <div class="toolbar tools">
+        <Tool icon={<span class="boxed" lang="ja">定</span>} label={draw === 'area' ? 'Drag…' : 'Area'} active={draw === 'area'} onClick={() => { setSections(false); setSelArea(null); setDraw(draw === 'area' ? null : 'area'); }} title="Draw a box around text to read it as one section" testid="select-area" />
+        <Tool icon={<OrderIcon />} label="Order" active={sections} onClick={() => { setDraw(null); setSections(!sections); }} title="Reading order of the sections" testid="sections" />
+        <Tool icon={<RotateIcon />} label="Turn" onClick={() => rotateScan()} title="Rotate 90°" testid="rotate" />
+        {/* The direction the page isn't read in: tapping reads it that way */}
+        <Tool icon={<span lang="ja">{vertical ? '横' : '縦'}</span>} label={vertical ? 'Horizontal' : 'Vertical'} onClick={() => setPageDirection(vertical ? 'horizontal' : 'vertical')} title="Read the text in the other direction" testid="direction" />
+        <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
         {s.doc && s.doc.pages > 1 && (
-          <span class="pager" data-testid="pager">
-            <button class="button small" disabled={s.doc.page <= 1} onClick={() => showPdfPage(s.doc!.page - 1)} aria-label="Previous page">‹</button>
-            <button class={`button small page-no${pageBar ? ' primary' : ''}`} onClick={() => setPageBar(!pageBar)} title="Go to page / find" data-testid="goto-page">{s.doc.page}/{s.doc.pages}</button>
-            <button class="button small" disabled={s.doc.page >= s.doc.pages} onClick={() => showPdfPage(s.doc!.page + 1)} aria-label="Next page" data-testid="next-page">›</button>
-          </span>
+          <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
         )}
-        <button class="button small zoom-btn" onClick={() => zoomAt(zoom / 1.4, ...centre())} title="Zoom out">−</button>
-        <button class="button small zoom-btn" onClick={() => zoomAt(zoom * 1.4, ...centre())} title="Zoom in">+</button>
-        <button class="button small" onClick={() => { const [x, y] = centre(); zoomAt(Math.abs(zoom - fit) < 0.01 ? 1 : fit, x, y); }} title="Fit">⤢</button>
-        <button class="button small" onClick={onShowText} title="Text" data-testid="show-text">Aa</button>
+        <Tool icon={<ZoomOutIcon />} label="Smaller" cls="zoom-btn" onClick={() => zoomAt(zoom / 1.4, ...centre())} title="Zoom out" />
+        <Tool icon={<ZoomInIcon />} label="Larger" cls="zoom-btn" onClick={() => zoomAt(zoom * 1.4, ...centre())} title="Zoom in" />
+        <Tool icon={<span>Aa</span>} label="Text" onClick={onShowText} title="Show the text" testid="show-text" />
+        <Tool icon={<NewWordsIcon />} label="New words" onClick={() => (checkOpen.value = true)} title="Mark the words that aren't in Anki" testid="anki-check" />
       </div>
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       <ProgressBar />
@@ -653,6 +649,16 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
         </ul>
       )}
     </div>
+  );
+}
+
+/** A toolbar button: an icon over one or two words saying what it does. */
+function Tool({ icon, label, onClick, title, active, disabled, testid, cls }: { icon: preact.ComponentChildren; label: string; onClick: () => void; title: string; active?: boolean; disabled?: boolean; testid?: string; cls?: string }) {
+  return (
+    <button class={`tool${active ? ' active' : ''}${cls ? ' ' + cls : ''}`} onClick={onClick} title={title} aria-label={title} disabled={disabled} data-testid={testid}>
+      <span class="tool-icon">{icon}</span>
+      <span class="tool-label">{label}</span>
+    </button>
   );
 }
 
@@ -831,7 +837,7 @@ function AreaBar({ id, onDone }: { id: string; onDone: () => void }) {
         </span>
       </span>
       <div class="row">
-        <button class="button small danger" onClick={() => { deleteArea(id); onDone(); }} title="Remove" data-testid="area-delete">🗑</button>
+        <button class="button small danger" onClick={() => { deleteArea(id); onDone(); }} title="Remove" aria-label="Remove" data-testid="area-delete"><TrashIcon size={18} /></button>
         <button class="button small primary" onClick={onDone}>Done</button>
       </div>
     </div>
@@ -895,7 +901,7 @@ function SectionBar({ onDone }: { onDone: () => void }) {
           <button class="button small" onClick={() => rereadSection(sel.block)} title="Re-read" data-testid="sec-reread">↻</button>
           <button class="button small" onClick={() => redirectSection(sel.block, 'vertical')} title="Vertical" data-testid="sec-vertical">縦</button>
           <button class="button small" onClick={() => redirectSection(sel.block, 'horizontal')} title="Horizontal" data-testid="sec-horizontal">横</button>
-          <button class="button small danger" onClick={() => { deleteSection(sel.block); set({ block: -1, key: '' }); }} title="Remove" data-testid="sec-delete">🗑</button>
+          <button class="button small danger" onClick={() => { deleteSection(sel.block); set({ block: -1, key: '' }); }} title="Remove" aria-label="Remove" data-testid="sec-delete"><TrashIcon size={18} /></button>
         </div>
       )}
       <div class="row">
@@ -966,18 +972,13 @@ function TextPanel({ highlight, onTap, onShowImage }: {
   const empty = !s.text.length;
   return (
     <section class="text-panel">
-      <div class="toolbar">
-        {onShowImage && <button class="button small" onClick={onShowImage} title="Photo" data-testid="show-image">🖼</button>}
-        <button class="button small" onClick={() => updateSettings((st) => (st.display.vertical = !st.display.vertical))} title="Direction">
-          {d.vertical ? '横' : '縦'}
-        </button>
-        <button class="button small" onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit">✎</button>
-        <button class="button small" onClick={copy} disabled={empty} title="Copy">⧉</button>
-        <button class="button small" onClick={() => (savedOpen.value = true)} title="Saved scans" data-testid="saved-button">▤</button>
-        <button class="button small" onClick={() => { setEditing(false); immersive.value = true; }} title="Hide everything" data-testid="immersive">◱</button>
-        <button class="button small" onClick={() => (checkOpen.value = true)} title="Check against Anki" data-testid="anki-check">✓</button>
-        <span class="spacer" />
-        {s.timing !== undefined && <span class="muted small">{(s.timing / 1000).toFixed(1)}s</span>}
+      <div class="toolbar tools">
+        {onShowImage && <Tool icon={<ImageIcon />} label="Photo" onClick={onShowImage} title="Back to the photo" testid="show-image" />}
+        <Tool icon={<span lang="ja">{d.vertical ? '横' : '縦'}</span>} label={d.vertical ? 'Horizontal' : 'Vertical'} onClick={() => updateSettings((st) => (st.display.vertical = !st.display.vertical))} title="Show the text in the other direction" />
+        <Tool icon={<PencilIcon />} label="Edit" active={editing} onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit the text" />
+        <Tool icon={<CopyIcon />} label="Copy" disabled={empty} onClick={copy} title="Copy the text" />
+        <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
+        <Tool icon={<NewWordsIcon />} label="New words" onClick={() => (checkOpen.value = true)} title="Mark the words that aren't in Anki" testid="anki-check" />
       </div>
       {editing ? (
         <div class="edit-box">

@@ -53,7 +53,7 @@ export function BackupSettings() {
         r.settings ? '✓ Settings' : '',
         `✓ ${r.notes} mined`,
         r.dictionaries.length ? `✓ ${r.dictionaries.join(', ')}` : '',
-        ...r.errors.map((e) => `⚠ ${e}`),
+        ...r.errors.map((e) => `! ${e}`),
       ].filter(Boolean));
       showToast('Restored', 'ok');
       refresh();
@@ -70,7 +70,7 @@ export function BackupSettings() {
       <p class="small muted">This device only{status?.usage != null && <> · {mb(status.usage)}</>}{status?.persisted && <span class="ok-text"> · ✓ persistent</span>}</p>
       {status?.persisted === false && (
         <div class="notice-inline small">
-          ⚠ May be cleared by the browser{' '}
+          ! May be cleared by the browser{' '}
           <button class="button small" onClick={keep} data-testid="persist">Keep</button>
         </div>
       )}

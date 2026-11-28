@@ -1,5 +1,5 @@
 import { useEffect } from 'preact/hooks';
-import { view, toast, refreshDicts, scan, lookupPanel, immersive, reviewFilter, type View } from './store';
+import { view, toast, refreshDicts, scan, lookupPanel, immersive, type View } from './store';
 import { refreshDictionaries } from './dictionaries';
 import { closeLookupPanel, isNative, pendingLookup } from './lib/native';
 import { openText } from './scanActions';
@@ -8,11 +8,11 @@ import { ScanView } from './components/ScanView';
 import { NotesView } from './components/NotesView';
 import { SettingsView } from './components/SettingsView';
 
-const TABS: { id: View; label: string; icon: string }[] = [
-  { id: 'capture', label: 'Capture', icon: '📷' },
-  { id: 'scan', label: 'Read', icon: '📖' },
-  { id: 'notes', label: 'Mined', icon: '🗂' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
+const TABS: { id: View; label: string }[] = [
+  { id: 'capture', label: 'Capture' },
+  { id: 'scan', label: 'Read' },
+  { id: 'notes', label: 'Mined' },
+  { id: 'settings', label: 'Settings' },
 ];
 
 export function App() {
@@ -59,7 +59,6 @@ export function App() {
   const plain = immersive.value && v === 'scan' && !!scan.value;
   return (
     <div class={`app${plain ? ' immersive' : ''}`}>
-      {plain && <button class="immersive-exit" onClick={() => { immersive.value = false; reviewFilter.value = null; }} aria-label="Show the menus again" title="Show menus" data-testid="immersive-exit">⋯</button>}
       <main class="main">
         {v === 'capture' && <CaptureView />}
         {v === 'scan' && <ScanView />}
@@ -74,7 +73,6 @@ export function App() {
             disabled={t.id === 'scan' && !scan.value}
             onClick={() => (view.value = t.id)}
           >
-            <span class="tab-icon" aria-hidden="true">{t.icon}</span>
             <span>{t.label}</span>
           </button>
         ))}
