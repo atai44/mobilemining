@@ -1,7 +1,7 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { installDictionaries, lookupKeys, type InstallProgress } from './lib/db';
+import { getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
 import { importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
@@ -45,47 +45,103 @@ export async function lookupAt(text: string[], index: number): Promise<TermResul
 }
 
 const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
-const PITCH_KEY = 'mobilemining.pitchOffered';
+/** Dictionaries shipped with the app besides JMdict: each is installed once, so deleting one sticks. */
+const EXTRAS = [
+  { file: 'pitch.zip', key: 'mobilemining.pitchOffered', label: 'Pitch accents' },
+  { file: 'freq.zip', key: 'mobilemining.freqOffered', label: 'Frequency' },
+];
 
 /**
  * Everything a new user needs to look words up, in one go: JMdict and KANJIDIC2, then the bundled
- * pitch accent dictionary. The pitch dictionary is only ever installed once, so deleting it sticks.
+ * pitch accent and frequency dictionaries.
  */
 export async function installStarterDictionaries(onProgress: InstallProgress): Promise<void> {
   if (!dicts.value?.jmdict) {
     await installDictionaries(BASE, onProgress);
     await refreshDicts();
   }
-  let offered = false;
-  try { offered = !!localStorage.getItem(PITCH_KEY); } catch { /* ignore */ }
-  if (offered) return;
-  try {
-    const res = await fetch(BASE + 'dict/pitch.zip', { cache: 'no-cache' });
-    if (!res.ok) return; // not shipped with this build
-    await importYomitanDictionary(await res.blob(), (stage, done, total) => onProgress(`Pitch accents: ${stage}`, done, total));
-    try { localStorage.setItem(PITCH_KEY, '1'); } catch { /* ignore */ }
-    await refreshDictionaries();
-  } catch (e) {
-    console.warn('pitch dictionary', e); // an extra: lookups work without it
+  for (const x of EXTRAS) {
+    let offered = false;
+    try { offered = !!localStorage.getItem(x.key); } catch { /* ignore */ }
+    if (offered) continue;
+    try {
+      const res = await fetch(BASE + 'dict/' + x.file, { cache: 'no-cache' });
+      if (!res.ok) continue; // not shipped with this build
+      await importYomitanDictionary(await res.blob(), (stage, done, total) => onProgress(`${x.label}: ${stage}`, done, total));
+      try { localStorage.setItem(x.key, '1'); } catch { /* ignore */ }
+      await refreshDictionaries();
+    } catch (e) {
+      console.warn(x.file, e); // an extra: lookups work without it
+    }
   }
 }
 
 // --- Pattern search (wildcards, kanji by parts) -------------------------------------------------
 
+const HEADWORDS_KEY = 'headwords';
+const fetchDict = async (file: string) => {
+  const res = await fetch(BASE + 'dict/' + file);
+  if (!res.ok) throw new Error(`Pattern search data is missing (${file})`);
+  return res;
+};
+
 let patternData: Promise<{ parts: KanjiParts; headwords: string }> | null = null;
-/** The data pattern search runs on, fetched the first time it is used and kept in memory. */
+/**
+ * The data pattern search runs on, loaded the first time it is used and kept in memory. The
+ * word list is the user's own (built from their dictionaries in Settings) when there is one.
+ */
 function loadPatternData() {
   patternData ??= (async () => {
-    const get = async (file: string) => {
-      const res = await fetch(BASE + 'dict/' + file);
-      if (!res.ok) throw new Error(`Pattern search data is missing (${file})`);
-      return res;
-    };
-    const [parts, headwords] = await Promise.all([get('kanji-parts.json').then((r) => r.json()), get('headwords.txt').then((r) => r.text())]);
+    const own = await getMeta<string>(HEADWORDS_KEY).catch(() => undefined);
+    const [parts, headwords] = await Promise.all([fetchDict('kanji-parts.json').then((r) => r.json()), own ?? fetchDict('headwords.txt').then((r) => r.text())]);
     return { parts: parseKanjiParts(parts), headwords };
   })();
   patternData.catch(() => { patternData = null; });
   return patternData;
+}
+
+/** How many words pattern search covers, and whether the list was built from the user's dictionaries. */
+export async function headwordStatus(): Promise<{ own: boolean; count: number | null }> {
+  const own = await getMeta<string>(HEADWORDS_KEY).catch(() => undefined);
+  return { own: !!own, count: own ? own.split('\n').length : null };
+}
+
+/**
+ * Builds the word list for pattern search from every installed dictionary: the built-in list
+ * (commonest first), then the headwords and readings only the imported dictionaries have.
+ */
+export async function rebuildHeadwords(onProgress: (found: number) => void): Promise<number> {
+  const base = (await fetchDict('headwords.txt').then((r) => r.text())).split('\n');
+  const seen = new Set(base);
+  const extra: string[] = [];
+  const db = await openDb();
+  for (const index of ['expression', 'reading']) {
+    await new Promise<void>((resolve, reject) => {
+      const req = db.transaction('yterms').objectStore('yterms').index(index).openKeyCursor(null, 'nextunique');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) { resolve(); return; }
+        const w = String(cur.key);
+        if (w && !w.includes('\n') && !seen.has(w)) {
+          seen.add(w);
+          extra.push(w);
+          if (extra.length % 5000 === 0) onProgress(extra.length);
+        }
+        cur.continue();
+      };
+    });
+  }
+  extra.sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  await setMeta(HEADWORDS_KEY, [...base, ...extra].join('\n'));
+  patternData = null;
+  return base.length + extra.length;
+}
+
+/** Goes back to the built-in word list. */
+export async function resetHeadwords(): Promise<void> {
+  await setMeta(HEADWORDS_KEY, '');
+  patternData = null;
 }
 
 /** Headwords of the built-in dictionary matching a pattern (see lib/pattern.ts), commonest first. */

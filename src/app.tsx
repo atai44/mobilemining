@@ -1,5 +1,5 @@
 import { useEffect } from 'preact/hooks';
-import { view, toast, refreshDicts, scan, lookupPanel, immersive, type View } from './store';
+import { view, toast, refreshDicts, scan, lookupPanel, immersive, reviewFilter, type View } from './store';
 import { refreshDictionaries } from './dictionaries';
 import { closeLookupPanel, isNative, pendingLookup } from './lib/native';
 import { openText } from './scanActions';
@@ -59,7 +59,7 @@ export function App() {
   const plain = immersive.value && v === 'scan' && !!scan.value;
   return (
     <div class={`app${plain ? ' immersive' : ''}`}>
-      {plain && <button class="immersive-exit" onClick={() => (immersive.value = false)} aria-label="Show the menus again" title="Show menus" data-testid="immersive-exit">⋯</button>}
+      {plain && <button class="immersive-exit" onClick={() => { immersive.value = false; reviewFilter.value = null; }} aria-label="Show the menus again" title="Show menus" data-testid="immersive-exit">⋯</button>}
       <main class="main">
         {v === 'capture' && <CaptureView />}
         {v === 'scan' && <ScanView />}

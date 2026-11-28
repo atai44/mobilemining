@@ -128,6 +128,16 @@ public class AnkiDroidPlugin extends Plugin {
         });
     }
 
+    /** One field's value from every note of a note type. */
+    @PluginMethod
+    public void fieldValues(PluginCall call) {
+        with(call, (anki) -> {
+            JSArray out = new JSArray();
+            for (String v : anki.fieldValues(call.getString("model"), call.getString("field", ""))) out.put(v);
+            call.resolve(new JSObject().put("values", out));
+        });
+    }
+
     /** Which of these note ids still exist (to notice cards deleted in AnkiDroid). */
     @PluginMethod
     public void existing(PluginCall call) {

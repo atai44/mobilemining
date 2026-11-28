@@ -1,0 +1,72 @@
+// Checking a page against what is already in Anki: which words on it are new to the user.
+import { client, usesApi } from './lib/anki';
+import { listNotes } from './lib/db';
+import type { TermResult } from './lib/lookup';
+import { lookupAt, occurrenceFreqDicts } from './dictionaries';
+import { settings } from './store';
+
+export interface ReviewFilter {
+  /** Words the user already has (as they appear in the word field of their cards). */
+  known: Set<string>;
+  /** Frequency rank bounds (1 = most common); a bound that is set leaves out words with no rank. */
+  min?: number;
+  max?: number;
+}
+
+const strip = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\[[^\]]*\]/g, '').replace(/&nbsp;/g, ' ').trim();
+
+/**
+ * The words the user already has: the word field of the cards in their Anki deck (when the app
+ * talks to Anki directly), plus everything in the Mined list.
+ */
+export async function knownWords(): Promise<{ known: Set<string>; fromAnki: number }> {
+  const st = settings.value;
+  const known = new Set<string>();
+  for (const n of await listNotes()) if (n.fields.expression) known.add(n.fields.expression);
+  let fromAnki = 0;
+  if (usesApi(st) && st.anki.model) {
+    // The field that holds the word: the one mapped to {expression}.
+    const entries = Object.entries(st.anki.fields);
+    const field = (entries.find(([, t]) => t.trim() === '{expression}') ?? entries.find(([, t]) => t.includes('{expression}')) ?? entries[0])?.[0];
+    if (!field) throw new Error('No Anki field holds the word (Settings → Anki)');
+    for (const v of await client(st).fieldValues(st.anki.model, field, st.anki.deck)) { const w = strip(v); if (w) { known.add(w); fromAnki++; } }
+  }
+  return { known, fromAnki };
+}
+
+const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+/** Parts of speech that are grammar, not vocabulary to mine. */
+const GRAMMAR = new Set(['prt', 'aux', 'aux-v', 'aux-adj', 'cop', 'cop-da', 'conj', 'pn', 'int', 'suf', 'pref', 'ctr', 'num', 'exp']);
+
+function isGrammar(r: TermResult): boolean {
+  const pos = r.senses.flatMap((s) => s.p ?? []);
+  if (pos.length && pos.every((p) => GRAMMAR.has(p))) return true;
+  // A lone kana is a particle or an ending, whatever the dictionary calls it.
+  return [...r.source].length === 1 && !/\p{Script=Han}/u.test(r.source);
+}
+
+/**
+ * Spans of `text` holding words the user doesn't have yet. The text is cut into words by taking
+ * the longest dictionary match at each position, as a tap would.
+ */
+export async function unknownSpans(text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ start: number; end: number }[]> {
+  const occ = occurrenceFreqDicts();
+  const out: { start: number; end: number }[] = [];
+  let steps = 0;
+  for (let i = 0; i < text.length; ) {
+    if (stale()) return out;
+    if (!JA.test(text[i])) { i++; continue; }
+    const results = await lookupAt(text, i);
+    const top = results[0];
+    if (!top) { i++; continue; }
+    const span = Math.max(1, top.span ?? top.length);
+    const same = results.filter((r) => r.length === top.length);
+    const have = same.some((r) => filter.known.has(r.expression) || filter.known.has(r.source));
+    const rank = top.frequencies.find((f) => !occ.has(f.dict))?.value;
+    const inRange = (filter.min === undefined || (rank !== undefined && rank >= filter.min)) && (filter.max === undefined || (rank !== undefined && rank <= filter.max));
+    if (!have && inRange && !isGrammar(top)) out.push({ start: i, end: i + span });
+    i += span;
+    if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
+  }
+  return out;
+}

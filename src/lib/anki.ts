@@ -360,6 +360,17 @@ export class AnkiConnect {
   createDeck(deck: string) { return this.invoke<number>('createDeck', { deck }); }
   createModel(params: Record<string, unknown>) { return this.invoke<unknown>('createModel', params); }
   findNotes(query: string) { return this.invoke<number[]>('findNotes', { query }); }
+  /** One field's value from every note in a deck (all notes of the note type when no deck is given). */
+  async fieldValues(model: string, field: string, deck: string): Promise<string[]> {
+    const q = (s: string) => `"${s.replace(/"/g, '')}"`;
+    const ids = await this.findNotes(deck ? q('deck:' + deck) : q('note:' + model));
+    const out: string[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const notes = await this.invoke<{ fields: Record<string, { value: string }> }[]>('notesInfo', { notes: ids.slice(i, i + 500) });
+      for (const n of notes) { const v = n.fields?.[field]?.value; if (v) out.push(v); }
+    }
+    return out;
+  }
   /** Which of these notes still exist in Anki. */
   existingNotes(ids: number[]) { return ids.length ? this.invoke<number[]>('findNotes', { query: `nid:${ids.join(',')}` }) : Promise.resolve([]); }
   storeMediaFile(filename: string, data: string) { return this.invoke<string>('storeMediaFile', { filename, data }); }

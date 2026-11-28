@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
-  rereadSection, createArea, updateArea, deleteArea, areaCorners, type Area,
+  rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, type Area, type PdfHit,
 } from '../scanActions';
 import type { LaidOutLine } from '../lib/ocr/layout';
 import { inArea } from '../lib/areas';
@@ -13,6 +13,7 @@ import { lookupAt as dictLookup } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
+import { unknownSpans } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -47,6 +48,22 @@ export function ScanView() {
     });
     return () => cancelAnimationFrame(id);
   }, [s?.text]);
+
+  // Checking against Anki: once the page has been read, mark the words the user doesn't have.
+  const filter = reviewFilter.value;
+  const settled = !!s && (!s.canvas || s.progress?.phase === 'done' || !s.progress);
+  useEffect(() => {
+    if (!filter || !s || !settled) { unknownMarks.value = new Set(); return; }
+    let stale = false;
+    unknownMarks.value = null;
+    unknownSpans(s.text, filter, () => stale).then((spans) => {
+      if (stale) return;
+      const set = new Set<number>();
+      for (const sp of spans) for (let i = sp.start; i < sp.end; i++) set.add(i);
+      unknownMarks.value = set;
+    }).catch((e) => { if (!stale) { unknownMarks.value = new Set(); showToast(String((e as Error).message ?? e), 'error'); } });
+    return () => { stale = true; };
+  }, [filter, settled, settled ? s?.text : null]);
 
   if (!s) {
     if (opening.value !== null) {
@@ -142,6 +159,7 @@ export function ScanView() {
       )}
       {mine && <MineSheet req={mine} onClose={() => setMine(null)} />}
       {savedOpen.value && !lookupPanel.value && <SavedScans />}
+      {filter && unknownMarks.value === null && <div class="review-busy" data-testid="review-busy">Checking…</div>}
     </div>
   );
 }
@@ -283,8 +301,8 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
   // PDFs: scrolling on past the bottom of a page turns to the next one, past the top to the one
   // before, like one long document. (Wheel on desktop; on a touch screen, pull past the edge.)
   const [pull, setPull] = useState<{ dir: 1 | -1; ready: boolean } | null>(null);
-  /** Page number being typed (tap the page count to jump to a page). */
-  const [goto, setGoto] = useState<string | null>(null);
+  /** Tapping the page count opens a bar to jump to a page or find text in the PDF. */
+  const [pageBar, setPageBar] = useState(false);
   const turnTo = useRef<'top' | 'bottom' | null>(null);
   const turnedAt = useRef(0);
   useEffect(() => {
@@ -437,6 +455,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
     () => s.geom.map((g, i) => (g ? { i, points: `${g[0]},${g[1]} ${g[2]},${g[3]} ${g[4]},${g[5]} ${g[6]},${g[7]}`, low: lowConf && (s.meta[i]?.p ?? 1) < 0.7 && WORD_CHAR.test(s.text[i] ?? '') } : null)).filter(Boolean) as { i: number; points: string; low: boolean }[],
     [s.geom, s.meta, lowConf],
   );
+  const marks = unknownMarks.value;
   const edited = !!s.lines.length && !cells.length;
   const centre = () => { const r = scrollRef.current!.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] as const; };
   const pg = s.progress;
@@ -463,20 +482,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         {s.doc && s.doc.pages > 1 && (
           <span class="pager" data-testid="pager">
             <button class="button small" disabled={s.doc.page <= 1} onClick={() => showPdfPage(s.doc!.page - 1)} aria-label="Previous page">‹</button>
-            {goto === null ? (
-              <button class="button small page-no" onClick={() => setGoto(String(s.doc!.page))} title="Go to page" data-testid="goto-page">{s.doc.page}/{s.doc.pages}</button>
-            ) : (
-              <form class="goto" onSubmit={(e) => { e.preventDefault(); const n = Number(goto); setGoto(null); if (Number.isFinite(n) && n >= 1) void showPdfPage(Math.round(n)); }}>
-                <input
-                  type="number" inputMode="numeric" min={1} max={s.doc.pages} value={goto} autoFocus aria-label="Page"
-                  onFocus={(e) => (e.target as HTMLInputElement).select()}
-                  onInput={(e) => setGoto((e.target as HTMLInputElement).value)}
-                  onBlur={() => setGoto(null)}
-                  data-testid="goto-input"
-                />
-                <span class="small">/{s.doc.pages}</span>
-              </form>
-            )}
+            <button class={`button small page-no${pageBar ? ' primary' : ''}`} onClick={() => setPageBar(!pageBar)} title="Go to page / find" data-testid="goto-page">{s.doc.page}/{s.doc.pages}</button>
             <button class="button small" disabled={s.doc.page >= s.doc.pages} onClick={() => showPdfPage(s.doc!.page + 1)} aria-label="Next page" data-testid="next-page">›</button>
           </span>
         )}
@@ -485,6 +491,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         <button class="button small" onClick={() => { const [x, y] = centre(); zoomAt(Math.abs(zoom - fit) < 0.01 ? 1 : fit, x, y); }} title="Fit">⤢</button>
         <button class="button small" onClick={onShowText} title="Text" data-testid="show-text">Aa</button>
       </div>
+      {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       <ProgressBar />
       {edited && <button class="banner small" onClick={() => startAnalysis()} data-testid="reread">Edited text · tap to read the photo again</button>}
       <div
@@ -527,7 +534,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
               <polygon
                 key={c.i}
                 data-i={c.i}
-                class={`ch${c.low ? ' low' : ''}${highlight && c.i >= highlight.start && c.i < highlight.end ? ' hl' : ''}`}
+                class={`ch${c.low ? ' low' : ''}${marks?.has(c.i) ? ' unk' : ''}${highlight && c.i >= highlight.start && c.i < highlight.end ? ' hl' : ''}`}
                 points={c.points}
               />
             ))}
@@ -554,6 +561,51 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
       {!sections && selArea && <AreaBar id={selArea} onDone={() => setSelArea(null)} />}
       {!pg || pg.phase !== 'done' || s.lines.length || s.busy ? null : <div class="banner small">{s.error ?? 'No text found'}</div>}
     </section>
+  );
+}
+
+/** PDF: jump to a page by number, or find text and jump to the page it is on. */
+function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClose: () => void }) {
+  const [num, setNum] = useState(String(doc.page));
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<PdfHit[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const go = (n: number) => { if (Number.isFinite(n) && n >= 1) { void showPdfPage(Math.round(n)); onClose(); } };
+  const find = async () => {
+    if (!query.trim()) return;
+    setBusy('…');
+    try {
+      setHits(await findInPdf(query, (p, total) => setBusy(`${p}/${total}`)));
+    } catch (e) {
+      showToast(String((e as Error).message ?? e), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div class="page-bar" data-testid="page-bar">
+      <form class="row" onSubmit={(e) => { e.preventDefault(); go(Number(num)); }}>
+        <input type="number" inputMode="numeric" min={1} max={doc.pages} value={num} autoFocus aria-label="Page" onFocus={(e) => (e.target as HTMLInputElement).select()} onInput={(e) => setNum((e.target as HTMLInputElement).value)} data-testid="goto-input" />
+        <span class="small muted">/ {doc.pages}</span>
+        <button class="button small" type="submit">Go</button>
+        <span class="spacer" />
+        <button class="icon-button small" type="button" onClick={onClose} aria-label="Close">✕</button>
+      </form>
+      <form class="row" onSubmit={(e) => { e.preventDefault(); void find(); }}>
+        <input class="grow" type="search" lang="ja" placeholder="Find in this PDF" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} data-testid="pdf-find" />
+        <button class="button small" type="submit" disabled={busy !== null || !query.trim()}>{busy ?? 'Find'}</button>
+      </form>
+      {hits && (
+        <ul class="pdf-hits" data-testid="pdf-hits">
+          {!hits.length && <li class="muted small">Not found (scanned pages are searched once they have been read)</li>}
+          {hits.map((h) => (
+            <li key={h.page}>
+              <button onClick={() => go(h.page)}><b>p.{h.page}</b> <span lang="ja">{h.before}<mark>{h.match}</mark>{h.after}</span></button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -898,7 +950,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
                 const low = d.highlightLowConfidence && m && m.p < 0.7 && WORD_CHAR.test(s.text[i]);
                 const inHl = highlight && i >= highlight.start && i < highlight.end;
                 return (
-                  <span key={i} data-i={i} class={`${low ? 'low' : ''}${inHl ? ' hl' : ''}`}>
+                  <span key={i} data-i={i} class={`${low ? 'low' : ''}${unknownMarks.value?.has(i) ? ' unk' : ''}${inHl ? ' hl' : ''}`}>
                     {s.text[i]}
                   </span>
                 );

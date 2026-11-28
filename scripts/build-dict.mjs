@@ -5,6 +5,7 @@
 //   kanjidic2.xml.gz -> public/dict/kanjidic.json.gz (kanji)
 //                    -> public/dict/tags.json        (JMdict entity descriptions)
 //   Kanjium accents  -> public/dict/pitch.zip       (pitch accents, as a Yomitan dictionary)
+//   Jiten frequency  -> public/dict/freq.zip        (word frequency ranks, as a Yomitan dictionary)
 //   KRADFILE-u       -> public/dict/kanji-parts.json (components and stroke counts, for pattern search)
 //                    -> public/dict/headwords.txt    (every headword and reading, commonest first)
 //
@@ -12,7 +13,7 @@
 // They are cached in .cache/.
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,8 @@ const outDir = join(root, 'public', 'dict');
 const SOURCES = {
   jmdict: { url: 'https://www.edrdg.org/pub/Nihongo/JMdict_e.gz', file: 'JMdict_e.gz' },
   kanjidic: { url: 'https://www.edrdg.org/kanjidic/kanjidic2.xml.gz', file: 'kanjidic2.xml.gz' },
+  // Frequency ranks from jiten.moe's media corpus (CC BY-SA 4.0)
+  freq: { url: 'https://api.jiten.moe/api/frequency-list/download', file: 'jiten-frequency.zip' },
   krad: { url: 'http://ftp.edrdg.org/pub/Nihongo/kradfile-u.gz', file: 'kradfile-u.gz' },
   pitch: { url: 'https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt', file: 'kanjium-accents.txt' },
 };
@@ -230,6 +233,35 @@ async function buildHeadwords(entries) {
   return { file: 'headwords.txt', size: Buffer.byteLength(text), count: seen.size };
 }
 
+/**
+ * Jiten's frequency dictionary, cut to the commonest FREQ_MAX ranks (the full list is 600,000
+ * rows, slow to import on a phone for words too rare to matter).
+ */
+const FREQ_MAX = 150000;
+const FREQ_TITLE = 'Jiten frequency';
+async function buildFreq(version) {
+  const zip = unzipSync(new Uint8Array(await readFile(await download(SOURCES.freq))));
+  const rank = (d) => (typeof d === 'number' ? d : typeof d?.value === 'number' ? d.value : d?.frequency?.value ?? (typeof d?.frequency === 'number' ? d.frequency : Infinity));
+  const rows = [];
+  for (const [name, data] of Object.entries(zip)) {
+    if (!/^term_meta_bank_\d+\.json$/.test(name)) continue;
+    for (const row of JSON.parse(strFromU8(data))) if (row[1] === 'freq' && rank(row[2]) <= FREQ_MAX) rows.push(row);
+  }
+  if (!rows.length) throw new Error('no rows');
+  const files = {
+    'index.json': strToU8(JSON.stringify({
+      title: FREQ_TITLE, revision: version, format: 3, author: 'Jiten', url: 'https://jiten.moe', frequencyMode: 'rank-based',
+      attribution: 'Frequency ranks from jiten.moe, CC BY-SA 4.0', description: `How common a word is across the media on jiten.moe (1 = most common; the first ${FREQ_MAX.toLocaleString('en')} ranks).`,
+    })),
+  };
+  const BANK = 20000;
+  for (let i = 0; i < rows.length; i += BANK) files[`term_meta_bank_${i / BANK + 1}.json`] = strToU8(JSON.stringify(rows.slice(i, i + BANK)));
+  const out = zipSync(files, { level: 9 });
+  await writeFile(join(outDir, 'freq.zip'), out);
+  console.log(`Frequency: ${rows.length} entries, freq.zip (${(out.length / 1e6).toFixed(1)} MB)`);
+  return { file: 'freq.zip', size: out.length, count: rows.length, title: FREQ_TITLE };
+}
+
 /** Kanjium's "word<TAB>reading<TAB>positions" list as a Yomitan pitch dictionary (a zip). */
 async function buildPitch(version) {
   const rows = [];
@@ -271,10 +303,11 @@ await writeFile(join(outDir, 'tags.json'), JSON.stringify(tags));
 // Pattern search data is an extra too.
 const parts = await buildParts(kanji).catch((e) => { console.warn(`No kanji parts: ${e.message}`); return null; });
 const headwords = await buildHeadwords(entries);
+const freq = await buildFreq(version).catch((e) => { console.warn(`No frequency dictionary: ${e.message}`); return null; });
 const pitch = await buildPitch(version).catch((e) => { console.warn(`No pitch dictionary: ${e.message}`); return null; });
 await writeFile(
   join(outDir, 'manifest.json'),
-  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(parts ? { parts } : {}), headwords } }, null, 1),
+  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(freq ? { freq } : {}), ...(parts ? { parts } : {}), headwords } }, null, 1),
 );
 console.log(`Wrote jmdict.json.gz (${(jm.length / 1e6).toFixed(1)} MB), kanjidic.json.gz (${(kd.length / 1e6).toFixed(1)} MB)`);
 

@@ -526,6 +526,24 @@ progress { height: 6px; }
 .pattern-word { min-height: 40px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--surface-2); font: inherit; font-size: 1.1rem; color: inherit; cursor: pointer; }
 .pattern-word:active { background: var(--border); }
 
-/* PDF: tap the page count to type a page number */
-.pager .goto { display: inline-flex; align-items: center; gap: 2px; }
-.pager .goto input { width: 4.2em; min-height: 36px; padding: 2px 4px; text-align: right; }
+/* PDF: tap the page count to jump to a page or find text */
+.page-bar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.page-bar .row { gap: 6px; align-items: center; }
+.page-bar input[type='number'] { width: 5em; min-height: 38px; text-align: right; }
+.page-bar input[type='search'] { min-height: 38px; min-width: 0; }
+.page-bar .spacer { flex: 1; }
+.pdf-hits { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; border-top: 1px solid var(--border); }
+.pdf-hits li + li { border-top: 1px solid var(--border); }
+.pdf-hits button { width: 100%; min-height: 40px; padding: 6px 4px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pdf-hits mark { background: var(--hl); color: inherit; }
+.app.immersive .page-bar { display: none; }
+
+/* Checking against Anki: words the user doesn't have */
+.ch.unk { fill: rgba(64, 160, 255, 0.28); }
+.ch.unk.hl { fill: var(--hl); }
+.reader span.unk { background: rgba(64, 160, 255, 0.28); }
+.reader span.unk.hl { background: var(--hl); }
+.review-busy { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 40; padding: 4px 10px; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 0.8rem; border-radius: 2px; pointer-events: none; }
+.check-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.check-form input { width: 6.5em; min-height: 36px; }
+.app.immersive .ch.unk:not(.hl) { fill: rgba(64, 160, 255, 0.28); }

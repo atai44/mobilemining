@@ -4,6 +4,7 @@ import { Toggle } from './ui';
 import { AnkiSettings } from './settings/AnkiSettings';
 import { DictionarySettings } from './settings/DictionarySettings';
 import { BackupSettings } from './settings/BackupSettings';
+import { AdvancedSettings } from './settings/AdvancedSettings';
 
 export function SettingsView() {
   const st = settings.value;
@@ -78,6 +79,8 @@ export function SettingsView() {
       <DictionarySettings />
 
       <BackupSettings />
+
+      <AdvancedSettings />
 
       <section class="card about">
         <p class="small muted">

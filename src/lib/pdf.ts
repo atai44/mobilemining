@@ -145,3 +145,10 @@ export async function renderPage(doc: PDFDocumentProxy, n: number, maxSide = 240
   flush();
   return { canvas, lines, textChars: lines.reduce((n, l) => n + l.chars.length, 0) };
 }
+
+/** The text layer of page `n` as plain text ('' for a scanned page), without drawing the page. */
+export async function pageText(doc: PDFDocumentProxy, n: number): Promise<string> {
+  const page = await doc.getPage(n);
+  const tc = await page.getTextContent();
+  return tc.items.map((it) => ('str' in it ? it.str : '')).join('').normalize('NFC').replace(/[︐-︙︰-﹏]/g, (c) => c.normalize('NFKC'));
+}

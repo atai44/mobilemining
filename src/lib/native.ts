@@ -14,6 +14,7 @@ interface AnkiDroidPlugin {
   addModel(o: { name: string; fields: string[]; cards: string[]; qfmt: string[]; afmt: string[]; css: string }): Promise<{ id: string }>;
   findDuplicates(o: { model: string; key: string }): Promise<{ ids: string[] }>;
   existing(o: { ids: string[] }): Promise<{ ids: string[] }>;
+  fieldValues(o: { model: string; field: string }): Promise<{ values: string[] }>;
   addNote(o: { model: string; deck: string; fields: Record<string, string>; tags: string[] }): Promise<{ id: string }>;
   updateNote(o: { id: string; model: string; fields: Record<string, string> }): Promise<void>;
   addMedia(o: { name: string; ext: string; kind: 'image' | 'audio'; data: string }): Promise<{ tag: string; name: string }>;
@@ -63,6 +64,11 @@ export class AnkiDroidClient {
 
   async findDuplicateNotes(model: string, key: string): Promise<number[]> {
     return (await AnkiDroid.findDuplicates({ model, key })).ids.map(Number);
+  }
+
+  /** One field's value from every note of the note type (AnkiDroid can't narrow this to a deck). */
+  async fieldValues(model: string, field: string, _deck: string): Promise<string[]> {
+    return (await AnkiDroid.fieldValues({ model, field })).values;
   }
 
   /** Which of these notes still exist in AnkiDroid. */

@@ -713,6 +713,12 @@ await shot('09-mined');
   await page.mouse.move(sc.x, sc.y);
   for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(40); } // (deltas are scaled down on this emulated phone)
   const scrolled = await page.waitForFunction(() => document.querySelector('[data-testid=pager]')?.innerText.includes('2/2'), null, { timeout: 5000 }).then(() => true, () => false);
+  await page.click('[data-testid=goto-page]');
+  await page.fill('[data-testid=pdf-find]', '本を読ま');
+  await page.press('[data-testid=pdf-find]', 'Enter');
+  const hits = await page.waitForSelector('[data-testid=pdf-hits] button', { timeout: 10_000 }).then(() => page.$$eval('[data-testid=pdf-hits] button', (b) => b.map((x) => x.textContent)), () => []);
+  check(hits.length >= 1 && hits.every((h) => h.includes('本を読ま')), `PDF: text is found with the page it is on (${hits.join(' | ')})`);
+  await page.click('[data-testid=page-bar] [aria-label=Close]');
   check(went && scrolled, `PDF: jump to a page by number, and scroll on past the end of a page to turn it (${went}, ${scrolled})`);
   await pdfText('text-ruby.pdf');
   const rts = await page.$$eval('[data-testid=reader] rt', (e) => e.map((x) => x.textContent));
@@ -784,6 +790,7 @@ await shot('09-mined');
         fields: ({ model }) => ({ names: model === 'Lapis' ? ['Expression', 'ExpressionFurigana', 'ExpressionReading', 'MainDefinition', 'Sentence', 'Picture', 'ExpressionAudio'] : ['Front', 'Back'] }),
         addDeck: () => ({ id: '1' }),
         addModel: () => ({ id: '2' }),
+        fieldValues: () => ({ values: ['<b>猫</b>', '名前'] }),
         findDuplicates: ({ key }) => ({ ids: state.notes.filter((n) => n.fields.Expression === key).map((n) => n.id) }),
         addMedia: (o) => ({ tag: o.kind === 'audio' ? `[sound:${o.name}_1.${o.ext}]` : `<img src="${o.name}_1.${o.ext}" />`, name: `${o.name}_1.${o.ext}` }),
         addNote: (o) => { const id = String(1700000000000 + state.notes.length); state.notes.push({ id, ...o }); return { id }; },
@@ -985,6 +992,21 @@ await shot('09-mined');
   const noRead = !(await page.$('[data-testid=ocr-progress]'));
   await toText();
   check((await readerText()) === upright && noRead && rowName === 'My page', `a saved scan, named by the user, opens from the start screen with its text, without being read again (${rowName}; ${total}; ${openMs} ms)`);
+  // Check the saved scan against Anki: it opens with the menus hidden and the words not in Anki marked
+  await toImage();
+  await page.click('[data-testid=saved-button]');
+  await page.click('[data-testid=saved-check]');
+  await page.click('[data-testid=check-run]');
+  await page.waitForSelector('[data-testid=image-reader] .ch.unk', { timeout: 60_000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('[data-testid=review-busy]'), null, { timeout: 60_000 }).catch(() => {});
+  const marked = await page.$$eval('[data-testid=image-reader] .ch.unk', (els) => els.map((e) => Number(e.dataset.i)));
+  const hiddenMenus = await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).display === 'none');
+  await page.click('[data-testid=immersive-exit]');
+  await toText();
+  const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
+  const words = marked.map((i) => pageText[i]).join('');
+  const cleared = !(await page.$('[data-testid=reader] span.unk'));
+  check(hiddenMenus && words.includes('吾輩') && !words.includes('猫') && !words.includes('名前') && !words.includes('は') && cleared, `checking a saved scan against Anki marks only the words that aren't there (marked: ${words})`);
   await toImage();
   page.once('dialog', (d) => d.accept());
   await page.click('[data-testid=saved-button]');

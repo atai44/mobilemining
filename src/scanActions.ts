@@ -7,7 +7,7 @@ import { OcrSession, pointInQuad } from './lib/ocr/session';
 import { areaCorners, areaOverlap, areasIntersect, inArea, quadCentre, type Area } from './lib/areas';
 export { areaCorners, areasIntersect, inArea, type Area };
 import { lookupPrefix } from './lib/db';
-import { openPdf, renderPage } from './lib/pdf';
+import { openPdf, pageText, renderPage } from './lib/pdf';
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { checkFurigana, type FuriganaCheck } from './lib/rubyCheck';
 import { dicts, refreshSavedScans, savedScans } from './store';
@@ -351,7 +351,51 @@ export function rebuild() {
 
 const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
 /** The open PDF: its file (for saving), and readings of its pages from a saved scan. */
-let pdf: { doc: PDFDocumentProxy; name: string; ref: string; file: Blob; snaps: Map<number, PageSnap> } | null = null;
+let pdf: { doc: PDFDocumentProxy; name: string; ref: string; file: Blob; snaps: Map<number, PageSnap>; key: string; texts: Map<number, string> } | null = null;
+
+// The page each PDF was last on (by file name and size), so reopening it carries on from there.
+const LAST_PAGES = 'mobilemining.pdfPages';
+function lastPages(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(LAST_PAGES) ?? '{}') as Record<string, number>; } catch { return {}; }
+}
+function rememberPage(key: string, n: number) {
+  try {
+    const all = Object.entries({ ...lastPages(), [key]: n }).filter(([k]) => k !== key);
+    localStorage.setItem(LAST_PAGES, JSON.stringify(Object.fromEntries([...all.slice(-99), [key, n]])));
+  } catch { /* ignore */ }
+}
+
+export interface PdfHit { page: number; before: string; match: string; after: string }
+
+/**
+ * Finds text in the open PDF: in its text layer, and for scanned pages in what has been read so
+ * far. One hit per page (the first), in page order.
+ */
+export async function findInPdf(query: string, onProgress?: (page: number, pages: number) => void): Promise<PdfHit[]> {
+  const doc = pdf;
+  const q = query.trim().normalize('NFC');
+  if (!doc || !q) return [];
+  const linesText = (lines: unknown[]) => (lines as OcrLine[]).map((l) => l.text).join('');
+  const hits: PdfHit[] = [];
+  for (let n = 1; n <= doc.doc.numPages; n++) {
+    if (pdf !== doc) return hits;
+    let text = doc.texts.get(n);
+    if (text === undefined) {
+      text = await pageText(doc.doc, n).catch(() => '');
+      if (text.trim().length >= 4) doc.texts.set(n, text);
+    }
+    if (text.trim().length < 4) {
+      // A scanned page: only what was read counts.
+      const st = pdfPages.get(n);
+      text = scan.value?.doc?.page === n ? scan.value.text.join('') : st ? linesText(snapOf(st.page, st.scan).lines) : doc.snaps.has(n) ? linesText(doc.snaps.get(n)!.lines) : '';
+    }
+    const flat = text.replace(/\s+/g, '');
+    const at = flat.indexOf(q.replace(/\s+/g, ''));
+    if (at >= 0) hits.push({ page: n, before: flat.slice(Math.max(0, at - 10), at), match: flat.slice(at, at + q.length), after: flat.slice(at + q.length, at + q.length + 14) });
+    if (n % 10 === 0) { onProgress?.(n, doc.doc.numPages); await new Promise((r) => setTimeout(r)); }
+  }
+  return hits;
+}
 
 export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: string; snaps: Map<number, PageSnap>; page: number }) {
   page.session?.cancel();
@@ -364,8 +408,9 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   try {
     const doc = await openPdf(await file.arrayBuffer(), BASE);
     void pdf?.doc.cleanup();
-    pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map() };
-    await showPdfPage(saved?.page ?? 1);
+    pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map(), key: `${name}|${file.size}`, texts: new Map() };
+    // A PDF opens where it was left, saved or not.
+    await showPdfPage(saved?.page ?? lastPages()[pdf.key] ?? 1);
   } catch (e) {
     view.value = 'capture';
     throw e;
@@ -379,6 +424,7 @@ export async function showPdfPage(n: number) {
   if (!pdf) return;
   const pages = pdf.doc.numPages;
   const num = Math.min(Math.max(1, n), pages);
+  rememberPage(pdf.key, num);
   // The page being left is kept (once read), so coming back to it is instant.
   const cur = scan.value?.doc?.page;
   if (cur === num) return;

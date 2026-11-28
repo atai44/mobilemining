@@ -95,6 +95,33 @@ public class AnkiDroidBridge {
         return ids;
     }
 
+    /**
+     * One field's value from every note of this note type (to check which words are already in
+     * Anki). Read through AnkiDroid's provider, whose selection is an Anki browser search.
+     */
+    public List<String> fieldValues(String model, String field) throws AnkiException {
+        long mid = modelId(model);
+        String[] names = api.getFieldList(mid);
+        int at = 0;
+        if (names != null) for (int i = 0; i < names.length; i++) if (names[i].equals(field)) at = i;
+        List<String> out = new ArrayList<>();
+        String search = "note:\"" + model.replace("\"", "") + "\"";
+        try (android.database.Cursor c = ctx.getContentResolver().query(
+                com.ichi2.anki.FlashCardsContract.Note.CONTENT_URI,
+                new String[] { com.ichi2.anki.FlashCardsContract.Note._ID, com.ichi2.anki.FlashCardsContract.Note.FLDS },
+                search, null, null)) {
+            if (c == null) return out;
+            int col = c.getColumnIndex(com.ichi2.anki.FlashCardsContract.Note.FLDS);
+            while (c.moveToNext()) {
+                String flds = col < 0 ? null : c.getString(col);
+                if (flds == null) continue;
+                String[] values = flds.split("\u001f", -1);
+                if (at < values.length && !values[at].isEmpty()) out.add(values[at]);
+            }
+        }
+        return out;
+    }
+
     /** Adds a note; `fields` maps field names to values (missing ones stay empty). */
     public long addNote(String model, String deck, Map<String, String> fields, Set<String> tags) throws AnkiException {
         long mid = modelId(model);

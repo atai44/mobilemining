@@ -52,6 +52,10 @@ export const autoLookup = signal(false);
 export const lookupPanel = signal(false);
 /** Reading with everything put away: no tabs, toolbars or outlines; a tap on a word still looks it up. */
 export const immersive = signal(false);
+/** A page being checked against Anki: words the user doesn't have are marked on it. */
+export const reviewFilter = signal<{ known: Set<string>; min?: number; max?: number } | null>(null);
+/** Characters of the page on screen that belong to words the user doesn't have (null while being worked out). */
+export const unknownMarks = signal<Set<number> | null>(new Set());
 /** Scans saved on this device, most recently opened first. */
 export const savedScans = signal<SavedScan[]>([]);
 /** The saved-scans list is open (on the Read tab). */
