@@ -2,7 +2,7 @@
 import { client, usesApi } from './lib/anki';
 import { listNotes } from './lib/db';
 import type { TermResult } from './lib/lookup';
-import { lookupAt, occurrenceFreqDicts } from './dictionaries';
+import { enabledDictionaries, installedDictionaries, lookupAt, occurrenceFreqDicts } from './dictionaries';
 import { settings } from './store';
 
 export interface ReviewFilter {
@@ -38,7 +38,7 @@ const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 /** Parts of speech that are grammar, not vocabulary to mine. */
 const GRAMMAR = new Set(['prt', 'aux', 'aux-v', 'aux-adj', 'cop', 'cop-da', 'conj', 'pn', 'int', 'suf', 'pref', 'ctr', 'num', 'exp']);
 
-function isGrammar(r: TermResult): boolean {
+function isGrammar(r: TermResult, ranked: boolean): boolean {
   const pos = r.senses.flatMap((s) => s.p ?? []);
   if (pos.length && pos.every((p) => GRAMMAR.has(p))) return true;
   if (/\p{Script=Han}/u.test(r.source)) return false;
@@ -49,8 +49,12 @@ function isGrammar(r: TermResult): boolean {
   // Likewise hiragana that only matches a katakana word (はま ≠ ハマ), and the other way round.
   const kata = (t: string) => /[\u30a1-\u30fa]/.test(t);
   if (kata(r.source) !== kata(r.expression)) return true;
+  // With a frequency dictionary installed, a kana word nobody writes that way has no rank (かとん
+  // for 河豚): not a word either.
+  if (ranked && !r.frequencies.length) return true;
   const e = r.entry;
-  if (e) return e.k.length > 0 && !e.s.some((s) => s.m?.includes('uk'));
+  // "Usually written in kana" has to be the word's main sense (浜 has one such minor sense).
+  if (e) return e.k.length > 0 && !e.s[0]?.m?.includes('uk');
   return /\p{Script=Han}/u.test(r.expression);
 }
 
@@ -60,6 +64,8 @@ function isGrammar(r: TermResult): boolean {
  */
 export async function unknownSpans(text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ start: number; end: number }[]> {
   const occ = occurrenceFreqDicts();
+  const enabled = enabledDictionaries();
+  const ranked = installedDictionaries.value.some((d) => d.kinds.includes('freq') && enabled.has(d.title) && !occ.has(d.title));
   const out: { start: number; end: number }[] = [];
   let steps = 0;
   for (let i = 0; i < text.length; ) {
@@ -73,7 +79,7 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
     const have = same.some((r) => filter.known.has(r.expression) || filter.known.has(r.source));
     const rank = top.frequencies.find((f) => !occ.has(f.dict))?.value;
     const inRange = (filter.min === undefined || (rank !== undefined && rank >= filter.min)) && (filter.max === undefined || (rank !== undefined && rank <= filter.max));
-    if (!have && inRange && !isGrammar(top)) out.push({ start: i, end: i + span });
+    if (!have && inRange && !isGrammar(top, ranked)) out.push({ start: i, end: i + span });
     i += span;
     if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
   }
