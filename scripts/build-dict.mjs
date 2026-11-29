@@ -200,7 +200,10 @@ async function buildKanjidic() {
 async function buildParts(kanji) {
   const strokes = new Map(kanji.map((k) => [k.c, k.sc ?? 0]));
   const lines = [];
-  for (const line of gunzipSync(await readFile(await download(SOURCES.krad))).toString('utf8').split('\n')) {
+  // The components file is kept in the repository (scripts/data): its server is often unreachable
+  // from build machines, and it rarely changes.
+  const local = join(root, 'scripts', 'data', 'kradfile-u.gz');
+  for (const line of gunzipSync(await readFile((await exists(local)) ? local : await download(SOURCES.krad))).toString('utf8').split('\n')) {
     if (!line || line.startsWith('#')) continue;
     const [k, parts] = line.split(' : ');
     if (!k || !parts) continue;

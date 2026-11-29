@@ -172,7 +172,8 @@ function loadPatternData() {
     // Chinese has its own word list (CC-CEDICT's words in both scripts); the one built from the
     // user's dictionaries is the Japanese profile's.
     const own = lang === 'zh' ? undefined : await getMeta<string>(HEADWORDS_KEY).catch(() => undefined);
-    const [parts, headwords] = await Promise.all([fetchDict('kanji-parts.json').then((r) => r.json()), own || fetchDict(lang === 'zh' ? 'zh-headwords.txt' : 'headwords.txt').then((r) => r.text())]);
+    // Without the components file, patterns still work; only <…> descriptions don't.
+    const [parts, headwords] = await Promise.all([fetchDict('kanji-parts.json').then((r) => r.json()).catch(() => ({ parts: '', names: {} })), own || fetchDict(lang === 'zh' ? 'zh-headwords.txt' : 'headwords.txt').then((r) => r.text())]);
     return { parts: parseKanjiParts(parts), headwords };
   })();
   patternData.catch(() => { patternData = null; });
