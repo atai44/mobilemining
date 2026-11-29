@@ -609,3 +609,7 @@ select { max-width: 100%; min-width: 0; }
 /* Text documents: on to the next page at the end of this one */
 .text-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 8px; font-size: 1rem; writing-mode: horizontal-tb; font-family: system-ui, sans-serif; }
 .text-pager .button { min-width: 84px; min-height: 46px; }
+
+/* An entry marked to be merged onto another entry's card */
+.icon-button.mine.marked { background: var(--surface); color: var(--accent); border: 2px solid var(--accent); }
+.icon-button.mine { -webkit-touch-callout: none; user-select: none; }

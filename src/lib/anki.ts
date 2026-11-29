@@ -646,3 +646,23 @@ export function notesToTsv(notes: MinedNote[], settings: Settings): string {
   }
   return lines.join('\n') + '\n';
 }
+
+/**
+ * One card from two dictionary results (the same word under another reading, a near-synonym on
+ * the same line…). The card stays the first result's: its word, furigana, audio and pitch.
+ * The other result's definitions are added under a line naming it, and its reading is added to
+ * the plain reading. Fields that note types parse (furigana, pitch) are left alone.
+ */
+export function mergeMarkerValues(a: Record<string, string>, b: Record<string, string>): Record<string, string> {
+  const out = { ...a };
+  const name = `${b.expression ?? ''}${b.reading && b.reading !== b.expression ? `【${b.reading}】` : ''}`;
+  for (const key of Object.keys(a)) {
+    if (!/glossary|definition/.test(key) || !b[key] || b[key] === a[key]) continue;
+    out[key] = /plain/.test(key)
+      ? `${a[key]}\n${name}\n${b[key]}`
+      : `${a[key]}<div class="mm-merged" style="margin-top:0.7em;font-weight:bold">${name}</div>${b[key]}`;
+  }
+  if (b.reading && a.reading !== undefined && b.reading !== a.reading && !a.reading.split('<br>').includes(b.reading)) out.reading = `${a.reading}<br>${b.reading}`;
+  return out;
+}
+

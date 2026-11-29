@@ -130,12 +130,21 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     onRelookup();
   };
 
+  const [merge, setMerge] = useState<TermResult[]>([]);
+  const toggleMerge = (r: TermResult) => {
+    const on = merge.some((x) => key(x) === key(r));
+    setMerge(on ? merge.filter((x) => key(x) !== key(r)) : [...merge, r]);
+    if (!on) showToast('Marked. Tap ＋ on the main entry to put them on one card.', 'info');
+  };
   const add = async (r: TermResult, force?: 'new' | 'overwrite') => {
     const st = settings.value;
     if (!st.anki.quickAdd || nested) { onEdit(r); return; }
     const k = key(r);
     setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: true } }));
-    const out = await quickMine(r, index, force, doc);
+    // Entries marked for merging (a long press on their ＋) go onto this card with it.
+    const extras = merge.filter((x) => key(x) !== k);
+    setMerge([]);
+    const out = await quickMine(r, index, force, doc, extras);
     setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: false, added: out.sent?.noteId } }));
     if (out.error) showToast(out.error, 'error');
     else if (out.sent) showToast(`${out.sent.action === 'updated' ? 'Updated' : 'Added'} 「${r.expression}」${out.sent.warning ? ` · ${out.sent.warning}` : ''}`, out.sent.warning ? 'info' : 'ok');
@@ -199,6 +208,8 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
             anki={anki[key(r)]}
             onKanji={setKanji}
             onAdd={(force) => add(r, force)}
+            marked={merge.some((x) => key(x) === key(r))}
+            onMark={nested ? undefined : () => toggleMerge(r)}
             onEdit={() => onEdit(r)}
             onView={view}
             canMine={!nested}
@@ -211,10 +222,14 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
 
 const key = (r: TermResult) => r.expression + '\u0000' + r.reading;
 
-function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine }: {
+function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, marked, onMark }: {
   r: TermResult; tags: Record<string, string>; anki?: AnkiState; onKanji: (c: string) => void;
   onAdd: (force?: 'new' | 'overwrite') => void; onEdit: () => void; onView: (id: number) => void; canMine: boolean;
+  /** Marked to go onto another entry's card (a long press on ＋ marks and unmarks). */
+  marked?: boolean; onMark?: () => void;
 }) {
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  const endHold = () => { if (hold.current.timer) clearTimeout(hold.current.timer); hold.current.timer = null; };
   const st = settings.value;
   const url = audioUrl(r.expression, r.reading);
   const [audio, setAudio] = useState<AudioStatus>('checking');
@@ -274,14 +289,17 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine }: {
           )}
           {canMine && (
             <button
-              class={`icon-button mine ${dupe && !anki?.added ? 'dupe' : ''} ${anki?.added ? 'done' : ''}`}
+              class={`icon-button mine ${dupe && !anki?.added ? 'dupe' : ''} ${anki?.added ? 'done' : ''} ${marked ? 'marked' : ''}`}
               disabled={anki?.busy || (dupe && behavior === 'prevent') || anki?.added !== undefined}
-              onClick={() => onAdd()}
+              onPointerDown={() => { if (!onMark) return; hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; onMark(); }, 550); }}
+              onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold}
+              onContextMenu={(e) => { if (!onMark) return; e.preventDefault(); endHold(); hold.current.fired = true; onMark(); }}
+              onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } if (marked) onMark?.(); else onAdd(); }}
               title={anki?.added !== undefined ? 'Added' : dupe ? (behavior === 'overwrite' ? 'In Anki · overwrite' : behavior === 'prevent' ? 'In Anki' : 'In Anki · add again') : 'Add'}
               aria-label="Mine"
               data-testid="mine-button"
             >
-              {anki?.busy ? '…' : anki?.added !== undefined ? '✓' : dupe ? (behavior === 'overwrite' ? '⟳' : behavior === 'prevent' ? '✓' : '＋') : '＋'}
+              {marked ? '⊕' : anki?.busy ? '…' : anki?.added !== undefined ? '✓' : dupe ? (behavior === 'overwrite' ? '⟳' : behavior === 'prevent' ? '✓' : '＋') : '＋'}
             </button>
           )}
         </div>

@@ -1,7 +1,7 @@
 // Creating cards from a lookup: sentence context (with photo furigana), marker values,
 // image, and sending according to the configured Anki method.
 import { extractSentence, type TermResult } from './lib/lookup';
-import { ankiMobileUrl, buildMarkerValues, client, createMobileMiningModel, isAndroid, MM_FIELDS, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
+import { ankiMobileUrl, buildMarkerValues, mergeMarkerValues, client, createMobileMiningModel, isAndroid, MM_FIELDS, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
 import { AnkiDroidClient } from './lib/native';
 import { saveNote, tagDescriptions, type MinedNote } from './lib/db';
 import type { ImageMode } from './lib/settings';
@@ -40,10 +40,13 @@ export function miningContext(s: Pick<Scan, 'text' | 'ruby'>, index: number, har
   return { sentence, offset: Math.max(0, (map.get(index) ?? lead) - lead), ruby };
 }
 
-export async function markerValues(result: TermResult, ctx: { sentence: string; offset: number | null; ruby: MiningContext['ruby']; source: string }) {
+export async function markerValues(result: TermResult, ctx: { sentence: string; offset: number | null; ruby: MiningContext['ruby']; source: string }, extras: TermResult[] = []) {
   // Dictionary styles travel with the definitions (scoped to their dictionary), as in Yomitan.
   const styles = Object.fromEntries(installedDictionaries.value.filter((d) => d.styles).map((d) => [d.title, scopeDictionaryCss(d.styles!, d.title)]));
-  return buildMarkerValues(result, { ...ctx, tags: await tagDescriptions(), occurrenceFreqDicts: occurrenceFreqDicts(), styles });
+  const opts = { ...ctx, tags: await tagDescriptions(), occurrenceFreqDicts: occurrenceFreqDicts(), styles };
+  let values = await buildMarkerValues(result, opts);
+  for (const x of extras) values = mergeMarkerValues(values, await buildMarkerValues(x, opts));
+  return values;
 }
 
 /** Deck used when none was chosen. */
@@ -128,11 +131,11 @@ export async function mineTerm(
 }
 
 /** One-tap mining from the popup: default sentence, default image. */
-export async function quickMine(result: TermResult, index: number, force?: 'new' | 'overwrite', doc?: Scan): Promise<MineOutcome> {
+export async function quickMine(result: TermResult, index: number, force?: 'new' | 'overwrite', doc?: Scan, extras: TermResult[] = []): Promise<MineOutcome> {
   const s = doc ?? scan.value!;
   const st = settings.value;
   const ctx = miningContext(s, index, st.display.hardLineBreaks);
-  const values = await markerValues(result, { ...ctx, source: s.source });
+  const values = await markerValues(result, { ...ctx, source: s.source }, extras);
   const image = await defaultImage(s, index, st.anki.image);
   return mineTerm(result, values, image, force, s);
 }

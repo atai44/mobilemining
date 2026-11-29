@@ -199,3 +199,20 @@ describe('text files', () => {
     expect(paginate([long]).length).toBeGreaterThan(1);
   });
 });
+
+describe('merging two results into one card', () => {
+  it('adds the other result\'s definitions and reading, and leaves structured fields alone', async () => {
+    const { mergeMarkerValues } = await import('../../src/lib/anki');
+    const a = { expression: '辛い', reading: 'からい', furigana: '<ruby>辛<rt>から</rt></ruby>い', glossary: '<ol><li>spicy</li></ol>', 'glossary-plain': 'spicy', sentence: '辛い。' };
+    const b = { expression: '辛い', reading: 'つらい', furigana: '<ruby>辛<rt>つら</rt></ruby>い', glossary: '<ol><li>painful</li></ol>', 'glossary-plain': 'painful', sentence: '辛い。' };
+    const m = mergeMarkerValues(a, b);
+    expect(m.expression).toBe('辛い');
+    expect(m.furigana).toBe(a.furigana);
+    expect(m.sentence).toBe(a.sentence);
+    expect(m.reading).toBe('からい<br>つらい');
+    expect(m.glossary).toContain('spicy');
+    expect(m.glossary).toContain('辛い【つらい】');
+    expect(m.glossary.indexOf('spicy')).toBeLessThan(m.glossary.indexOf('painful'));
+    expect(m['glossary-plain']).toBe('spicy\n辛い【つらい】\npainful');
+  });
+});
