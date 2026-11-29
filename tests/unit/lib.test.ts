@@ -248,3 +248,23 @@ describe('Chinese', () => {
     expect(tw[0].definitions[0].glossary).toEqual(['chin']);
   });
 });
+
+import { ownQuoteOfTheDay, OWN_MAX } from '../../src/lib/quotes';
+describe('the day\'s sentence from the user\'s cards', () => {
+  const cards = [
+    { sentence: '短い。', expression: '短い' },
+    { sentence: '<b>吾輩</b>は猫である。名前はまだ無い。', expression: '吾輩' },
+    { sentence: 'あ'.repeat(OWN_MAX + 1), expression: '長い' },
+    { sentence: 'どこで生れたかとんと見当がつかぬ。', expression: '見当' },
+    { sentence: '昨日は図書館で本を読まなかった。', expression: '図書館' },
+  ];
+  it('takes only sentences that fit, without markup', () => {
+    const texts = new Set<string>();
+    for (let d = 0; d < 9; d++) texts.add(ownQuoteOfTheDay(cards, new Date(2026, 0, 1 + d))!.text);
+    expect([...texts].sort()).toEqual(['どこで生れたかとんと見当がつかぬ。', '吾輩は猫である。名前はまだ無い。', '昨日は図書館で本を読まなかった。'].sort());
+  });
+  it('is the same all day and has nothing to show without a fitting sentence', () => {
+    expect(ownQuoteOfTheDay(cards, new Date(2026, 0, 5, 1))).toEqual(ownQuoteOfTheDay(cards, new Date(2026, 0, 5, 23)));
+    expect(ownQuoteOfTheDay([{ sentence: '短い。' }])).toBeNull();
+  });
+});

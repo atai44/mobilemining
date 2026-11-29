@@ -43,3 +43,30 @@ export function quoteOfTheDay(now = new Date(), language: 'ja' | 'zh' = 'ja'): Q
   const day = Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / 86400000);
   return list[((day % list.length) + list.length) % list.length];
 }
+
+/** Sentences shorter than this say little; longer than the other fill the sample box. */
+export const OWN_MIN = 8, OWN_MAX = 60;
+
+/**
+ * The day's sentence from the user's own mined cards: one that fits the box, a different one each
+ * day (and the same one all day). Nothing when no card has a sentence of a fitting length.
+ */
+export function ownQuoteOfTheDay(cards: { sentence?: string; expression?: string }[], now = new Date()): Quote | null {
+  const seen = new Set<string>();
+  const fit: Quote[] = [];
+  for (const c of cards) {
+    const text = (c.sentence ?? '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+    const n = Array.from(text).length;
+    if (n < OWN_MIN || n > OWN_MAX || seen.has(text)) continue;
+    seen.add(text);
+    fit.push({ text, work: (c.expression ?? '').replace(/<[^>]*>/g, '').trim(), author: '' });
+  }
+  if (!fit.length) return null;
+  // A step that shares no factor with the count walks through every sentence before repeating,
+  // without neighbouring days showing neighbouring cards.
+  const day = Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / 86400000);
+  let step = Math.max(1, Math.round(fit.length * 0.618));
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  while (gcd(step, fit.length) !== 1) step++;
+  return fit[(((day * step) % fit.length) + fit.length) % fit.length];
+}

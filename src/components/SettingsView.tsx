@@ -1,9 +1,10 @@
 import { settings, updateSettings, ocrState, textLang } from '../store';
 import type { FuriganaMode } from '../lib/settings';
 import { Toggle } from './ui';
-import { quoteOfTheDay } from '../lib/quotes';
+import { ownQuoteOfTheDay, quoteOfTheDay, type Quote } from '../lib/quotes';
+import { listNotes } from '../lib/db';
 import { createProfile, removeProfile, setProfile } from '../dictionaries';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { Language } from '../lib/settings';
 import { showToast } from '../store';
 import { AnkiSettings } from './settings/AnkiSettings';
@@ -14,7 +15,21 @@ import { AdvancedSettings } from './settings/AdvancedSettings';
 export function SettingsView() {
   const st = settings.value;
   const zh = settings.value.language === 'zh';
-  const quote = quoteOfTheDay(new Date(), zh ? 'zh' : 'ja');
+  // The sample text is a sentence from the user's own cards when there is one that fits,
+  // otherwise the opening line of a classic.
+  const [own, setOwn] = useState<Quote | null>(null);
+  const profile = settings.value.profile;
+  useEffect(() => {
+    let gone = false;
+    setOwn(null);
+    listNotes().then((notes) => {
+      if (gone) return;
+      const mine = notes.filter((n) => (n.profile ?? 'ja') === profile).map((n) => ({ sentence: n.fields.sentence, expression: n.fields.expression }));
+      setOwn(ownQuoteOfTheDay(mine));
+    }).catch(() => {});
+    return () => { gone = true; };
+  }, [profile]);
+  const quote = own ?? quoteOfTheDay(new Date(), zh ? 'zh' : 'ja');
   return (
     <div class="page settings">
       <header class="page-header"><h1>Settings</h1></header>
@@ -78,7 +93,7 @@ export function SettingsView() {
           </div>
           <p class="sample-text" lang={textLang()} style={{ fontSize: `${st.display.fontSize}px` }} data-testid="sample-text">
             {quote.text}
-            <span class="sample-source">{quote.author}{zh ? `《${quote.work}》` : `『${quote.work}』`}</span>
+            <span class="sample-source">{own ? (own.work ? `Your card: ${own.work}` : 'Your card') : `${quote.author}${zh ? `《${quote.work}》` : `『${quote.work}』`}`}</span>
           </p>
         </div>
         <Toggle label="縦書き text" checked={st.display.vertical} onChange={(v) => updateSettings((s) => (s.display.vertical = v))} />
