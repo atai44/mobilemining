@@ -59,6 +59,8 @@ await page.route('https://assets.languagepod101.com/**', (route) => {
   const u = new URL(route.request().url());
   route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav(u.searchParams.get('kanji') === '読む' ? 0.5 : 5.651) });
 });
+// The tests use the files of this build, never the live site's (the app falls back to them).
+await context.route('https://atai44.github.io/**', (route) => route.abort());
 await page.route('http://127.0.0.1:8765/**', async (route) => {
   const body = JSON.parse(route.request().postData() ?? '{}');
   ankiCalls.push(body);
