@@ -2,7 +2,10 @@ import { settings, updateSettings, ocrState, textLang } from '../store';
 import type { FuriganaMode } from '../lib/settings';
 import { Toggle } from './ui';
 import { quoteOfTheDay } from '../lib/quotes';
-import { setLanguage } from '../dictionaries';
+import { createProfile, removeProfile, setProfile } from '../dictionaries';
+import { useState } from 'preact/hooks';
+import type { Language } from '../lib/settings';
+import { showToast } from '../store';
 import { AnkiSettings } from './settings/AnkiSettings';
 import { DictionarySettings } from './settings/DictionarySettings';
 import { BackupSettings } from './settings/BackupSettings';
@@ -14,15 +17,7 @@ export function SettingsView() {
   return (
     <div class="page settings">
       <header class="page-header"><h1>Settings</h1></header>
-      <section class="card">
-        <h2>Language</h2>
-        <p class="muted small">Each language keeps its own dictionaries, Anki deck and note type.</p>
-        <div class="segmented" data-testid="language">
-          <button class={st.language === 'ja' ? 'active' : ''} onClick={() => setLanguage('ja')}>日本語</button>
-          <button class={st.language === 'zh' ? 'active' : ''} onClick={() => setLanguage('zh')}>中文</button>
-        </div>
-        {st.language === 'zh' && <Toggle label="Taiwan readings first (臺灣)" checked={st.zh.taiwan} onChange={(v) => updateSettings((s) => (s.zh.taiwan = v))} testid="zh-taiwan" />}
-      </section>
+      <ProfileSettings />
       <AnkiSettings />
 
       <section class="card">
@@ -117,3 +112,54 @@ export function SettingsView() {
   );
 }
 
+
+/**
+ * Profiles: each is a separate copy of the app's setup for one language, with its own
+ * dictionaries, Anki deck and note type, mined cards, saved scans and known words.
+ */
+function ProfileSettings() {
+  const st = settings.value;
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [language, setLanguage] = useState<Language>('zh');
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await fn(); } catch (e) { showToast(String((e as Error).message ?? e), 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <section class="card" data-testid="profiles">
+      <h2>Profile</h2>
+      <p class="muted small">A profile is its own copy of the app: dictionaries, Anki deck and note type, mined cards, saved scans.</p>
+      <ul class="profile-list">
+        {st.profileList.map((p) => (
+          <li key={p.id} class={p.id === st.profile ? 'current' : ''}>
+            <button class="profile-name" disabled={busy || p.id === st.profile} onClick={() => run(() => setProfile(p.id))} data-testid="profile-switch">
+              {p.name} <span class="muted small">{p.language === 'zh' ? '中文' : '日本語'}{p.id === st.profile ? ' · in use' : ''}</span>
+            </button>
+            {p.id !== st.profile && (
+              <button
+                class="icon-button small danger" disabled={busy} aria-label={`Delete ${p.name}`} data-testid="profile-delete"
+                onClick={() => confirm(`Delete the profile “${p.name}”? Its mined cards, saved scans and the dictionaries only it uses are deleted too. Cards already in Anki stay there.`) && run(() => removeProfile(p.id))}
+              >✕</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {adding ? (
+        <form class="row wrap" onSubmit={(e) => { e.preventDefault(); void run(async () => { await createProfile(name, language); setAdding(false); setName(''); }); }}>
+          <input class="grow" value={name} placeholder="Name" onInput={(e) => setName((e.target as HTMLInputElement).value)} aria-label="Profile name" data-testid="profile-name" />
+          <select value={language} onChange={(e) => setLanguage((e.target as HTMLSelectElement).value as Language)} aria-label="Language" data-testid="profile-language">
+            <option value="ja">日本語</option>
+            <option value="zh">中文</option>
+          </select>
+          <button class="button primary" type="submit" disabled={busy} data-testid="profile-create">Add</button>
+          <button class="button" type="button" onClick={() => setAdding(false)}>Cancel</button>
+        </form>
+      ) : (
+        <button class="button" onClick={() => setAdding(true)} data-testid="profile-add">Add a profile…</button>
+      )}
+      {st.language === 'zh' && <Toggle label="Taiwan readings first (臺灣)" checked={st.zh.taiwan} onChange={(v) => updateSettings((s) => (s.zh.taiwan = v))} testid="zh-taiwan" />}
+    </section>
+  );
+}

@@ -131,7 +131,20 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
   };
 
   const [merge, setMerge] = useState<TermResult[]>([]);
+  // The card added last from this panel, and what has been merged into it since.
+  const [lastAdded, setLastAdded] = useState<{ result: TermResult; extras: TermResult[] } | null>(null);
   const toggleMerge = (r: TermResult) => {
+    // A card was just added: holding ＋ on another entry puts that entry onto it.
+    if (lastAdded && key(lastAdded.result) !== key(r) && usesApi(settings.value)) {
+      const extras = [...lastAdded.extras.filter((x) => key(x) !== key(r)), r];
+      const main = lastAdded.result;
+      void quickMine(main, index, 'overwrite', doc, extras).then((out) => {
+        if (out.error) { showToast(out.error, 'error'); return; }
+        setLastAdded({ result: main, extras });
+        showToast(`Added 「${r.expression}」 to the card for 「${main.expression}」`, 'ok');
+      });
+      return;
+    }
     const on = merge.some((x) => key(x) === key(r));
     setMerge(on ? merge.filter((x) => key(x) !== key(r)) : [...merge, r]);
     if (!on) showToast('Marked. Tap ＋ on the main entry to put them on one card.', 'info');
@@ -146,6 +159,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     setMerge([]);
     const out = await quickMine(r, index, force, doc, extras);
     setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: false, added: out.sent?.noteId } }));
+    if (!out.error && out.sent) setLastAdded({ result: r, extras });
     if (out.error) showToast(out.error, 'error');
     else if (out.sent) showToast(`${out.sent.action === 'updated' ? 'Updated' : 'Added'} 「${r.expression}」${out.sent.warning ? ` · ${out.sent.warning}` : ''}`, out.sent.warning ? 'info' : 'ok');
     else if (st.anki.method === 'local') showToast(`Saved 「${r.expression}」`, 'ok');
@@ -170,9 +184,9 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
           {docked && <button class="icon-button small" onClick={onClose} aria-label="Close dictionary" data-testid="close-panel">✕</button>}
         </div>
       )}
-      {!nested && meta && s.canvas ? (
+      {!nested && s.canvas ? (
         <div class="ocr-alts">
-          <span class="muted small" data-testid="ocr-status"><b lang={textLang()}>{tapped}</b> {meta.fixed === 'user' ? 'selected' : meta.fixed === 'furigana' ? 'furigana' : `${Math.round(meta.p * 100)}%`}</span>
+          <span class="muted small" data-testid="ocr-status"><b lang={textLang()}>{tapped}</b> {!meta ? '' : meta.fixed === 'user' ? 'selected' : meta.fixed === 'furigana' ? 'furigana' : `${Math.round(meta.p * 100)}%`}</span>
           {/* What else it might be, likeliest first, then the kana's other forms; scrolls sideways */}
           <div class="alt-scroll" data-testid="alt-scroll">
             {candidates.map((a) => (
@@ -185,13 +199,13 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
           <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open"><KeyboardIcon size={18} /></button>
         </div>
       ) : null}
-      {!nested && typing && meta && (
+      {!nested && typing && s.canvas && (
         <form class="type-char" onSubmit={(e) => { e.preventDefault(); const v = Array.from(typed.trim().normalize('NFC')); if (v.length) { setTyping(false); setTyped(''); replaceChar(v.join('')); } }}>
           <input lang={textLang()} autoFocus value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} aria-label="Replacement" data-testid="type-input" />
           <button class="button primary" type="submit" disabled={!typed.trim()}>OK</button>
         </form>
       )}
-      {!nested && writing && meta && <HandwritePad onPick={(c) => { setWriting(false); replaceChar(c); }} onClose={() => setWriting(false)} />}
+      {!nested && writing && s.canvas && <HandwritePad onPick={(c) => { setWriting(false); replaceChar(c); }} onClose={() => setWriting(false)} />}
       {kanji ? (
         <KanjiCard c={kanji} onBack={() => setKanji(null)} />
       ) : results.length === 0 ? (

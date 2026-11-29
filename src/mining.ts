@@ -93,7 +93,7 @@ export async function mineTerm(
 ): Promise<MineOutcome> {
   const st = settings.value;
   const from = doc;
-  const note: MinedNote = { created: Date.now(), fields: values, image: image ?? undefined, status: 'pending', scan: from ? { ref: from.ref, page: from.doc?.page } : undefined };
+  const note: MinedNote = { created: Date.now(), fields: values, image: image ?? undefined, status: 'pending', profile: st.profile, scan: from ? { ref: from.ref, page: from.doc?.page } : undefined };
   let sent: SendResult | null = null;
   let error: string | null = null;
   if (st.anki.method === 'ankidroid' && !usesApi(st)) {

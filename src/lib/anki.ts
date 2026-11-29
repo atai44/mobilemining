@@ -360,6 +360,23 @@ export class AnkiConnect {
   createDeck(deck: string) { return this.invoke<number>('createDeck', { deck }); }
   createModel(params: Record<string, unknown>) { return this.invoke<unknown>('createModel', params); }
   findNotes(query: string) { return this.invoke<number[]>('findNotes', { query }); }
+  /**
+   * The word of every note in a deck (the whole collection when no deck is given), whatever its
+   * note type: the field mapped to the word for note types that have a mapping, the first field otherwise.
+   */
+  async deckWords(deck: string, wordField: Record<string, string>): Promise<string[]> {
+    const ids = await this.findNotes(deck ? `"deck:${deck.replace(/"/g, '')}"` : 'deck:*');
+    const out: string[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const notes = await this.invoke<{ modelName: string; fields: Record<string, { value: string; order: number }> }[]>('notesInfo', { notes: ids.slice(i, i + 500) });
+      for (const n of notes) {
+        const f = n.fields ?? {};
+        const v = (f[wordField[n.modelName]] ?? Object.values(f).find((x) => x.order === 0) ?? Object.values(f)[0])?.value;
+        if (v) out.push(v);
+      }
+    }
+    return out;
+  }
   /** One field's value from every note in a deck (all notes of the note type when no deck is given). */
   async fieldValues(model: string, field: string, deck: string): Promise<string[]> {
     const q = (s: string) => `"${s.replace(/"/g, '')}"`;

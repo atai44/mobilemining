@@ -122,6 +122,44 @@ public class AnkiDroidBridge {
         return out;
     }
 
+    /**
+     * The word of every note in a deck (every note when the deck is empty), whatever its note
+     * type: the field named for the note type in `wordField`, the first field otherwise.
+     */
+    public List<String> deckWords(String deck, Map<String, String> wordField) {
+        List<String> out = new ArrayList<>();
+        String search = deck == null || deck.isEmpty() ? null : "deck:\"" + deck.replace("\"", "") + "\"";
+        Map<Long, Integer> indexOf = new java.util.HashMap<>();
+        try (android.database.Cursor c = ctx.getContentResolver().query(
+                com.ichi2.anki.FlashCardsContract.Note.CONTENT_URI,
+                new String[] { com.ichi2.anki.FlashCardsContract.Note._ID, com.ichi2.anki.FlashCardsContract.Note.MID, com.ichi2.anki.FlashCardsContract.Note.FLDS },
+                search, null, null)) {
+            if (c == null) return out;
+            int midCol = c.getColumnIndex(com.ichi2.anki.FlashCardsContract.Note.MID);
+            int fldCol = c.getColumnIndex(com.ichi2.anki.FlashCardsContract.Note.FLDS);
+            while (c.moveToNext()) {
+                String flds = fldCol < 0 ? null : c.getString(fldCol);
+                if (flds == null) continue;
+                long mid = midCol < 0 ? 0 : c.getLong(midCol);
+                Integer at = indexOf.get(mid);
+                if (at == null) {
+                    at = 0;
+                    try {
+                        String want = wordField.get(api.getModelName(mid));
+                        String[] names = api.getFieldList(mid);
+                        if (want != null && names != null) for (int i = 0; i < names.length; i++) if (names[i].equals(want)) at = i;
+                    } catch (Exception e) {
+                        // an unknown note type: its first field
+                    }
+                    indexOf.put(mid, at);
+                }
+                String[] values = flds.split("\u001f", -1);
+                if (at < values.length && !values[at].isEmpty()) out.add(values[at]);
+            }
+        }
+        return out;
+    }
+
     /** Adds a note; `fields` maps field names to values (missing ones stay empty). */
     public long addNote(String model, String deck, Map<String, String> fields, Set<String> tags) throws AnkiException {
         long mid = modelId(model);

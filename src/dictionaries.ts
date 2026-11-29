@@ -1,15 +1,16 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
-import { dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
+import { isNative } from './lib/native';
+import { listScans, listNotes, deleteScan, deleteNote, entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
+import { deleteDictionary, dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
-import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC, switchLanguage, syncDictionaryList, type Language } from './lib/settings';
-import { findTermsZh, zhEntryResults } from './lib/zh';
+import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC, addProfile, deleteProfile, dictionariesElsewhere, switchProfile, syncDictionaryList, type Language } from './lib/settings';
+import { findTermsZh, pinyin, zhEntryResults } from './lib/zh';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
 import { compilePattern, parseKanjiParts, searchHeadwords, type KanjiParts } from './lib/pattern';
-import { dicts, refreshDicts, settings, updateSettings } from './store';
+import { dicts, refreshDicts, refreshSavedScans, settings, updateSettings } from './store';
 
 export const installedDictionaries = signal<DictionaryRecord[]>([]);
 
@@ -17,7 +18,7 @@ export async function refreshDictionaries() {
   invalidateDictionaryCache();
   const list = await cachedDictionaries();
   installedDictionaries.value = list;
-  const synced = syncDictionaryList(settings.value.dictionaries, list.map((d) => d.title), settings.value.language);
+  const synced = syncDictionaryList(settings.value.dictionaries, list.map((d) => d.title), settings.value.language, dictionariesElsewhere(settings.value));
   if (JSON.stringify(synced) !== JSON.stringify(settings.value.dictionaries)) updateSettings((s) => (s.dictionaries = synced));
   await applyDictionaryStyles();
 }
@@ -52,12 +53,40 @@ export async function lookupAt(text: string[], index: number): Promise<TermResul
   return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? lookupKeys : null, dictOrder: order });
 }
 
-/** Switches the language being read, bringing its own dictionaries and Anki target with it. */
-export function setLanguage(to: Language) {
-  updateSettings((s) => switchLanguage(s, to, installedDictionaries.value.map((d) => d.title)));
+/** Switches to another profile, bringing its dictionaries, Anki target, cards and saved scans with it. */
+export async function setProfile(id: string) {
+  updateSettings((s) => switchProfile(s, id));
+  await refreshDictionaries();
+  await refreshSavedScans();
 }
 
-const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
+/** Adds a profile for a language and switches to it. */
+export async function createProfile(name: string, language: Language) {
+  let id = '';
+  updateSettings((s) => { id = addProfile(s, name, language); });
+  await setProfile(id);
+}
+
+/**
+ * Deletes a profile that isn't in use, with what belongs to it alone: its mined cards, its saved
+ * scans, and the dictionaries no other profile lists.
+ */
+export async function removeProfile(id: string) {
+  const st = settings.value;
+  if (st.profile === id) return;
+  const gone = st.profiles[id] ?? { dictionaries: [] };
+  const kept = new Set([...st.dictionaries, ...Object.entries(st.profiles).filter(([k]) => k !== id).flatMap(([, p]) => p.dictionaries)].map((d) => d.name));
+  for (const d of gone.dictionaries) if (!kept.has(d.name) && installedDictionaries.value.some((x) => x.title === d.name)) await deleteDictionary(d.name);
+  for (const n of await listNotes()) if ((n.profile ?? 'ja') === id && n.id !== undefined) await deleteNote(n.id);
+  for (const sc of await listScans()) if ((sc.profile ?? 'ja') === id) await deleteScan(sc.id);
+  updateSettings((s) => deleteProfile(s, id));
+  await refreshDictionaries();
+}
+
+// Dictionary files are downloaded from the site when the user asks, in the Android app too
+// (they are not packed into it).
+const SITE = 'https://atai44.github.io/mobilemining/';
+const BASE = isNative() ? SITE : new URL(import.meta.env.BASE_URL, location.href).href;
 /** Dictionaries shipped with the app besides JMdict: each is installed once, so deleting one sticks. */
 const EXTRAS = [
   { file: 'pitch.zip', key: 'mobilemining.pitchOffered', label: 'Pitch accents' },
@@ -215,7 +244,12 @@ export async function englishSearch(query: string, limit = 30): Promise<TermResu
 
 /** Words whose pinyin starts with what was typed ("tushu", "tu2 shu1", "túshū" all find 图书 and 图书馆). */
 export async function pinyinSearch(typed: string): Promise<TermResult[]> {
-  return zhEntryResults(await lookupZhPinyin(typed), settings.value.zh.taiwan);
+  // Tones that were typed (pin1yin1, pīnyīn) must match; without any, every tone does.
+  const toned = /[1-5]|[^\x00-\x7f]/.test(typed);
+  const marks = (p: string) => pinyin(p).toLowerCase().replace(/[\s']/g, '');
+  const want = marks(typed);
+  const exact = toned ? await lookupZhPinyin(typed, 40, (e) => marks(e.p).startsWith(want)) : [];
+  return zhEntryResults(exact.length ? exact : await lookupZhPinyin(typed), settings.value.zh.taiwan);
 }
 
 /** Takes a built-in dictionary off the device. It stays in the list, switched off, and can be installed again. */

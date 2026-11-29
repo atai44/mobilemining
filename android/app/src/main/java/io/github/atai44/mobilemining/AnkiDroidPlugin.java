@@ -128,6 +128,16 @@ public class AnkiDroidPlugin extends Plugin {
         });
     }
 
+    /** The word of every note in a deck, whatever its note type. */
+    @PluginMethod
+    public void deckWords(PluginCall call) {
+        with(call, (anki) -> {
+            JSArray out = new JSArray();
+            for (String v : anki.deckWords(call.getString("deck", ""), map(call.getObject("fields")))) out.put(v);
+            call.resolve(new JSObject().put("values", out));
+        });
+    }
+
     /** One field's value from every note of a note type. */
     @PluginMethod
     public void fieldValues(PluginCall call) {

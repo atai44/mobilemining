@@ -10,7 +10,8 @@ import { openSavedScan } from '../scanActions';
 export function NotesView() {
   const [notes, setNotes] = useState<MinedNote[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const reload = () => listNotes().then(setNotes);
+  // Each profile has its own cards (cards from before profiles belong to the first one).
+  const reload = () => listNotes().then((all) => setNotes(all.filter((n) => (n.profile ?? 'ja') === settings.value.profile)));
   useEffect(() => { reload(); void refreshSavedScans(); }, []);
   const saved = new Set(savedScans.value.map((x) => x.id));
   const openScan = (n: MinedNote) => openSavedScan(n.scan!.ref, n.scan!.page).catch((e) => showToast(String(e.message ?? e), 'error'));

@@ -67,7 +67,7 @@ export const unknownMarks = signal<Set<number> | null>(new Set());
 export const savedScans = signal<SavedScan[]>([]);
 /** The saved-scans list is open (on the Read tab). */
 export const savedOpen = signal(false);
-export const refreshSavedScans = () => listScans().then((l) => { savedScans.value = l; }, (e) => console.error(e));
+export const refreshSavedScans = () => listScans().then((l) => { savedScans.value = l.filter((x) => (x.profile ?? 'ja') === settings.value.profile); }, (e) => console.error(e));
 export const toast = signal<{ text: string; kind: 'ok' | 'error' | 'info' } | null>(null);
 export const ocrState = signal<{ state: 'idle' | 'loading' | 'ready' | 'error'; loaded?: number; total?: number; message?: string }>({ state: 'idle' });
 

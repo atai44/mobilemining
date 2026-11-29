@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan, textLang } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
-import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
+import { addAlbumPage, ensureOcrEngine, importScanFile, openAlbum, startAlbum, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
 import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
 import { englishSearch, lookupAt, patternSearch, pinyinSearch } from '../dictionaries';
 import { CEDICT_V } from '../lib/db';
@@ -57,15 +57,16 @@ async function search(query: string, english = false): Promise<{ doc: Scan; resu
     return { doc: textDoc(results[0]?.expression ?? text), results, whole: true, english: !py.length };
   }
   if (!english) {
-    // Japanese as typed, or romaji read as hiragana and then katakana.
+    // Japanese as typed, or romaji read as hiragana and then katakana. Romaji only counts when
+    // a word accounts for every letter: otherwise ("library" → らい…) it is an English word.
     const kana = romajiToHiragana(text);
     for (const t of kana ? [kana, toKatakana(kana)] : [text]) {
       const doc = textDoc(t);
       const results = await lookupAt(doc.text, 0);
-      if (results.length) {
-        const span = results[0].span ?? results[0].length;
-        return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
-      }
+      if (!results.length) continue;
+      const span = results[0].span ?? results[0].length;
+      if (latin && span < doc.text.length) continue;
+      return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
     }
     if (!latin) return { doc: textDoc(text), results: [], whole: false };
   }
@@ -150,10 +151,19 @@ export function CaptureView() {
 
   const onFile = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
+    const files = [...(input.files ?? [])];
     input.value = '';
+    const file = files[0];
     if (!file) return;
     try {
+      // Several pictures picked together are one document, a page each (in name order).
+      const images = files.filter((f) => f.type.startsWith('image/'));
+      if (files.length > 1 && images.length === files.length) {
+        startAlbum(sourceName(images[0]));
+        for (const f of images.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) addAlbumPage(f);
+        await openAlbum(1);
+        return;
+      }
       await openFile(file);
     } catch (err) {
       showToast(String((err as Error).message ?? err), 'error');
@@ -241,7 +251,7 @@ export function CaptureView() {
         <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · EPUB · DOCX · SRT · ASS · TXT · {SCAN_EXT}</span></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
-      <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},${TEXT_EXTENSIONS.map((e) => '.' + e).join(',')},text/*,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream,application/zip`} hidden onChange={onFile} data-testid="file-input" />
+      <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},${TEXT_EXTENSIONS.map((e) => '.' + e).join(',')},text/*,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream,application/zip`} multiple hidden onChange={onFile} data-testid="file-input" />
 
       {multi && <MultiScan onClose={() => setMulti(false)} />}
       <SavedStrip />
@@ -277,15 +287,13 @@ function DictionaryCard() {
     }
   };
 
-  // Nothing to set up by hand: the dictionary installs itself on first run (in the Android app
-  // its files are inside the APK; in a browser they are downloaded, unless it is saving data).
-  useEffect(() => { if ((isNative() || !saveData()) && d !== null && !installed && !progress && !error) install(); }, [d === null, installed, zh, progress === null]);
+
 
   if (d === null || (installed && !progress)) return null;
   return (
     <div class="card notice">
       <h2>Dictionary</h2>
-      {!installed && !progress && <p class="muted small">{zh ? 'CC-CEDICT · 4 MB · offline' : 'JMdict + KANJIDIC2 · 10 MB · offline'}</p>}
+      {!installed && !progress && <p class="muted small">{zh ? 'CC-CEDICT · 4 MB download · then offline' : 'JMdict, KANJIDIC2, pitch accents and frequencies · 14 MB download · then offline'}</p>}
       {progress ? (
         <div>
           <div class="progress-label">
@@ -300,7 +308,7 @@ function DictionaryCard() {
         </div>
       ) : (
         <button class="button primary" onClick={install} data-testid="install-dict">
-          Install
+          Download
         </button>
       )}
       {error && <p class="error">{error}</p>}
@@ -314,7 +322,9 @@ function OcrCard() {
   // The reader loads itself too, so the first photo doesn't wait for it.
   useEffect(() => { if (engine !== 'cloud' && s.state === 'idle' && (isNative() || !saveData())) ensureOcrEngine().catch(() => {}); }, [engine]);
   if (engine === 'cloud') return <p class="muted small center">OCR: Cloud Vision</p>;
-  if (s.state === 'ready') return null;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 2500); return () => clearTimeout(t); }, []);
+  if (s.state === 'ready' || (s.state === 'loading' && !slow)) return null;
   return (
     <div class="card subtle">
       <div class="row space">

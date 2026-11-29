@@ -4,7 +4,7 @@ import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFil
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
-  rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, setPageDirection, type Area, type PdfHit,
+  rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, setPageDirection, setPageReadHook, type Area, type PdfHit,
 } from '../scanActions';
 import type { LaidOutLine } from '../lib/ocr/layout';
 import { inArea } from '../lib/areas';
@@ -14,7 +14,7 @@ import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
 import { CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
-import { cachedKnownWords, knownWords, unknownSpans } from '../review';
+import { cachedKnownWords, knownWords, unknownMarksFor } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -60,16 +60,16 @@ export function ScanView() {
   useEffect(() => {
     if (!filter || !s || !settled) { unknownMarks.value = new Set(); return; }
     let stale = false;
-    unknownMarks.value = null;
     const t0 = performance.now();
-    unknownSpans(s.text, filter, () => stale).then((spans) => {
-      if (stale) return;
-      diag.lastNewWords = { ms: Math.round(performance.now() - t0), chars: s.text.length };
-      const set = new Set<number>();
-      for (const sp of spans) for (let i = sp.start; i < sp.end; i++) set.add(i);
-      unknownMarks.value = set;
-    }).catch((e) => { if (!stale) { unknownMarks.value = new Set(); showToast(String((e as Error).message ?? e), 'error'); } });
-    return () => { stale = true; };
+    // Marks worked out before (this page earlier, or ahead of time) are shown at once.
+    const pending = setTimeout(() => { if (!stale) unknownMarks.value = null; }, 60);
+    unknownMarksFor(`${s.ref}|${s.doc?.page ?? 1}`, s.text, filter, () => stale).then((res) => {
+      clearTimeout(pending);
+      if (stale || !res) return;
+      if (!res.cached) diag.lastNewWords = { ms: Math.round(performance.now() - t0), chars: s.text.length };
+      unknownMarks.value = res.marks;
+    }).catch((e) => { clearTimeout(pending); if (!stale) { unknownMarks.value = new Set(); showToast(String((e as Error).message ?? e), 'error'); } });
+    return () => { stale = true; clearTimeout(pending); };
   }, [filter, settled, settled ? s?.text : null]);
 
   if (!s) {
@@ -519,7 +519,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         <Tool icon={<ZoomOutIcon />} label="Smaller" cls="zoom-btn" onClick={() => zoomAt(zoom / 1.4, ...centre())} title="Zoom out" />
         <Tool icon={<ZoomInIcon />} label="Larger" cls="zoom-btn" onClick={() => zoomAt(zoom * 1.4, ...centre())} title="Zoom in" />
         <Tool icon={<span>Aa</span>} label="Text" onClick={onShowText} title="Show the text" testid="show-text" />
-        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
+        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} onHold={() => void toggleNewWords(true)} title="Mark the words that aren't in Anki (range in Settings). Hold to read Anki again." testid="anki-check" />
       </div>
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       <ProgressBar />
@@ -599,26 +599,39 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
  * "New words": marks the words on the page that aren't in the user's Anki cards (within the
  * frequency range chosen in Settings). Pressing it again takes the marks away.
  */
-async function toggleNewWords() {
-  if (reviewFilter.value) { reviewFilter.value = null; return; }
+// Pages read ahead of the one on screen get their new words worked out ahead too (while the check is on).
+setPageReadHook((ref, pageNo, text) => { const f = reviewFilter.value; if (f) void unknownMarksFor(`${ref}|${pageNo}`, text, f).catch(() => {}); });
+
+/** The known-words list in use this session (read from Anki once; a hold on the button reads it again). */
+let sessionKnown: Set<string> | null = null;
+async function toggleNewWords(resync = false) {
+  if (reviewFilter.value && !resync) { reviewFilter.value = null; return; }
   const { min, max } = settings.value.review;
   const bounds = { min: min > 0 ? min : undefined, max: max > 0 ? max : undefined };
   const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((w) => b.has(w));
+  const show = (known: Set<string>) => {
+    const cur = reviewFilter.value;
+    // The same list and range as before keeps the same filter, and so the marks already worked out.
+    if (cur && cur.min === bounds.min && cur.max === bounds.max && same(cur.known, known)) return;
+    reviewFilter.value = lastFilter && lastFilter.min === bounds.min && lastFilter.max === bounds.max && same(lastFilter.known, known) ? lastFilter : (lastFilter = { known, ...bounds });
+  };
   try {
-    // The list from last time marks the page at once; Anki is read again meanwhile, and the
-    // marks are redone only if the list turned out to have changed.
-    const kept = await cachedKnownWords();
-    if (kept) reviewFilter.value = { known: kept.known, ...bounds };
+    // Already read from Anki this session: nothing to check again.
+    if (sessionKnown && !resync) { show(sessionKnown); return; }
+    // Otherwise the list kept from last time marks the page at once, and Anki is read meanwhile.
+    const kept = resync ? null : await cachedKnownWords();
+    if (kept) show(kept.known);
     else showToast('Reading your cards…', 'info');
     const fresh = await knownWords();
+    sessionKnown = fresh.known;
     if (!kept) showToast(`${fresh.known.size.toLocaleString()} known words (${fresh.fromAnki.toLocaleString()} from Anki)`, 'info');
-    if (reviewFilter.value && kept && same(kept.known, fresh.known)) return;
-    if (reviewFilter.value || !kept) reviewFilter.value = { known: fresh.known, ...bounds };
+    if (reviewFilter.value || !kept) show(fresh.known);
   } catch (e) {
     // With a list from before, the marks stay; Anki just couldn't be reached to refresh it.
     if (!reviewFilter.value) showToast(String((e as Error).message ?? e), 'error');
   }
 }
+let lastFilter: { known: Set<string>; min?: number; max?: number } | null = null;
 
 /** PDF: jump to a page by number, or find text and jump to the page it is on. */
 function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClose: () => void }) {
@@ -682,9 +695,16 @@ function EyeToggle() {
 }
 
 /** A toolbar button: an icon over one or two words saying what it does. */
-function Tool({ icon, label, onClick, title, active, disabled, testid, cls }: { icon: preact.ComponentChildren; label: string; onClick: () => void; title: string; active?: boolean; disabled?: boolean; testid?: string; cls?: string }) {
+function Tool({ icon, label, onClick, onHold, title, active, disabled, testid, cls }: { icon: preact.ComponentChildren; label: string; onClick: () => void; onHold?: () => void; title: string; active?: boolean; disabled?: boolean; testid?: string; cls?: string }) {
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  const end = () => { if (hold.current.timer) clearTimeout(hold.current.timer); hold.current.timer = null; };
+  const holding = onHold ? {
+    onPointerDown: () => { hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; onHold(); }, 600); },
+    onPointerUp: end, onPointerLeave: end, onPointerCancel: end,
+    onContextMenu: (e: Event) => { e.preventDefault(); end(); hold.current.fired = true; onHold(); },
+  } : {};
   return (
-    <button class={`tool${active ? ' active' : ''}${cls ? ' ' + cls : ''}`} onClick={onClick} title={title} aria-label={title} disabled={disabled} data-testid={testid}>
+    <button class={`tool${active ? ' active' : ''}${cls ? ' ' + cls : ''}`} {...holding} onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } onClick(); }} title={title} aria-label={title} disabled={disabled} data-testid={testid}>
       <span class="tool-icon">{icon}</span>
       <span class="tool-label">{label}</span>
     </button>
@@ -1014,7 +1034,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         {s.doc && s.doc.pages > 1 && (
           <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
         )}
-        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
+        <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} onHold={() => void toggleNewWords(true)} title="Mark the words that aren't in Anki (range in Settings). Hold to read Anki again." testid="anki-check" />
       </div>
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       {editing ? (

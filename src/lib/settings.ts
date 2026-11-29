@@ -24,11 +24,16 @@ export interface Profile {
   review: { min: number; max: number };
 }
 
+export interface ProfileInfo { id: string; name: string; language: Language }
+
 export interface Settings {
-  /** The language being read. Switching swaps in that language's profile. */
+  /** The profile in use (see profileList). A profile is a separate copy of the app's setup for one language. */
+  profile: string;
+  profileList: ProfileInfo[];
+  /** The language of the profile in use. */
   language: Language;
-  /** The profiles of the languages not in use right now. */
-  profiles: Partial<Record<Language, Profile>>;
+  /** What the profiles not in use right now keep for themselves, by profile id. */
+  profiles: Record<string, Profile>;
   /** Built-in dictionaries the user took off the device (not installed again by themselves). */
   removedBuiltins?: string[];
   zh: {
@@ -96,6 +101,8 @@ export interface Settings {
 export const BUILTIN_CEDICT = 'CC-CEDICT (built-in)';
 
 export const DEFAULT_SETTINGS: Settings = {
+  profile: 'ja',
+  profileList: [{ id: 'ja', name: '日本語', language: 'ja' }],
   language: 'ja',
   profiles: {},
   zh: { taiwan: false },
@@ -147,7 +154,9 @@ function merge<T>(base: T, over: unknown): T {
 
 /** Settings from a backup or older version, completed with current defaults. */
 export function completeSettings(over: unknown): Settings {
-  return merge(structuredClone(DEFAULT_SETTINGS), over);
+  const s = merge(structuredClone(DEFAULT_SETTINGS), over);
+  migrateProfiles(s, (over ?? {}) as Parameters<typeof migrateProfiles>[1]);
+  return s;
 }
 
 export function loadSettings(): Settings {
@@ -161,6 +170,7 @@ export function loadSettings(): Settings {
         delete parsed.anki.allowDuplicates;
       }
       const s = merge(DEFAULT_SETTINGS, parsed);
+      migrateProfiles(s, parsed);
       // Earlier versions guessed too eagerly and filled switch fields (IsSentenceCard …):
       // replace such a mapping with the recommended one for its note type.
       if (looksMisguessed(s.anki.fields)) s.anki.fields = recommendedFields(Object.keys(s.anki.fields));
@@ -185,16 +195,16 @@ export function saveSettings(s: Settings) {
 export const builtinDictionaries = (language: Language) => (language === 'zh' ? [BUILTIN_CEDICT] : [BUILTIN_JMDICT, BUILTIN_KANJIDIC]);
 
 /**
- * Switches to another language: the current language's dictionaries, Anki target and new-words
- * range are put away, and the other language's are brought back (a fresh profile the first
- * time, with the imported dictionaries switched off: they belong to the other language until
- * the user says otherwise).
+ * Switches to another profile: the current one's dictionaries, Anki target and new-words range
+ * are put away, and the other's are brought back (a fresh setup the first time: its language's
+ * built-in dictionary, and nothing else).
  */
-export function switchLanguage(s: Settings, to: Language, imported: string[] = []) {
-  if (s.language === to) return;
-  s.profiles[s.language] = { dictionaries: s.dictionaries, anki: { deck: s.anki.deck, model: s.anki.model, fields: s.anki.fields, savedFields: s.anki.savedFields }, review: s.review };
+export function switchProfile(s: Settings, to: string) {
+  const info = s.profileList.find((p) => p.id === to);
+  if (!info || s.profile === to) return;
+  s.profiles[s.profile] = { dictionaries: s.dictionaries, anki: { deck: s.anki.deck, model: s.anki.model, fields: s.anki.fields, savedFields: s.anki.savedFields }, review: s.review };
   const p: Profile = s.profiles[to] ?? {
-    dictionaries: [...builtinDictionaries(to).map((name) => ({ name, enabled: true })), ...imported.map((name) => ({ name, enabled: false }))],
+    dictionaries: builtinDictionaries(info.language).map((name) => ({ name, enabled: true })),
     anki: { deck: '', model: '', fields: {}, savedFields: {} },
     review: { min: 0, max: 0 },
   };
@@ -202,11 +212,45 @@ export function switchLanguage(s: Settings, to: Language, imported: string[] = [
   s.dictionaries = p.dictionaries;
   Object.assign(s.anki, p.anki);
   s.review = p.review;
-  s.language = to;
+  s.profile = to;
+  s.language = info.language;
 }
 
-export function syncDictionaryList(list: DictionarySetting[], installed: string[], language: Language = 'ja'): DictionarySetting[] {
-  const all = new Set([...builtinDictionaries(language), ...installed]);
+/** Adds a profile and returns its id. */
+export function addProfile(s: Settings, name: string, language: Language): string {
+  const id = `p${Date.now().toString(36)}`;
+  s.profileList.push({ id, name: name.trim() || (language === 'zh' ? '中文' : '日本語'), language });
+  return id;
+}
+
+/** Removes a profile that isn't in use (its cards, scans and dictionaries are the caller's to clear). */
+export function deleteProfile(s: Settings, id: string) {
+  if (s.profile === id || s.profileList.length < 2) return;
+  s.profileList = s.profileList.filter((p) => p.id !== id);
+  delete s.profiles[id];
+}
+
+/** Dictionaries listed by the profiles that aren't in use. */
+export const dictionariesElsewhere = (s: Settings) => new Set(Object.values(s.profiles).flatMap((p) => p.dictionaries.map((d) => d.name)));
+
+/** Brings settings from before profiles had names (one per language) up to date. */
+function migrateProfiles(s: Settings, raw: { profileList?: unknown; language?: Language; profiles?: Record<string, unknown> }) {
+  if (Array.isArray(raw.profileList) && raw.profileList.length) return;
+  const list: ProfileInfo[] = [{ id: 'ja', name: '日本語', language: 'ja' }];
+  if (raw.language === 'zh' || raw.profiles?.zh) list.push({ id: 'zh', name: '中文', language: 'zh' });
+  s.profileList = list;
+  s.profile = raw.language === 'zh' ? 'zh' : 'ja';
+  s.language = raw.language === 'zh' ? 'zh' : 'ja';
+}
+
+/**
+ * A profile's dictionary list, brought in line with what is installed: dictionaries that are gone
+ * leave it, and a newly imported one joins it (not one another profile already lists: that one
+ * was imported there).
+ */
+export function syncDictionaryList(list: DictionarySetting[], installed: string[], language: Language = 'ja', elsewhere: Set<string> = new Set()): DictionarySetting[] {
+  const builtin = builtinDictionaries(language);
+  const all = new Set([...builtin, ...installed.filter((t) => !elsewhere.has(t) || list.some((d) => d.name === t))]);
   const out = list.filter((d) => all.has(d.name));
   for (const name of all) if (!out.some((d) => d.name === name)) out.push({ name, enabled: true });
   return out;

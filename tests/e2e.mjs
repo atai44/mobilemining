@@ -121,9 +121,11 @@ await shot('01-capture');
 
 // 1. Install the built-in dictionary
 const t0 = Date.now();
-// (it installs itself on first run, with the bundled pitch accent dictionary)
-await page.waitForSelector('.card.notice', { timeout: 20_000 }).catch(() => {});
-check(!(await page.$('[data-testid=install-dict]')), 'the dictionary installs itself on first run');
+// (downloaded when the user asks, with the pitch accent and frequency dictionaries)
+await page.waitForSelector('[data-testid=install-dict]', { timeout: 20_000 });
+await page.waitForTimeout(1500);
+check(!!(await page.$('[data-testid=install-dict]')), 'the dictionary waits to be asked for');
+await page.click('[data-testid=install-dict]');
 await page.waitForFunction(() => !document.querySelector('.card.notice'), null, { timeout: 300_000 });
 console.log(`  dictionary installed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 

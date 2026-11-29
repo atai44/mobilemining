@@ -19,12 +19,12 @@ export interface ReviewFilter {
 
 const strip = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\[[^\]]*\]/g, '').replace(/&nbsp;/g, ' ').trim();
 
-const KNOWN = 'knownWords';
+const knownKey = () => `knownWords:${settings.value.profile}`;
 interface KnownCache { words: string[]; fromAnki: number; at: number }
 
 /** The list kept on the device from the last time Anki was read (null before the first time). */
 export async function cachedKnownWords(): Promise<{ known: Set<string>; fromAnki: number } | null> {
-  const c = await getMeta<KnownCache>(KNOWN).catch(() => undefined);
+  const c = await getMeta<KnownCache>(knownKey()).catch(() => undefined);
   return c ? { known: new Set(c.words), fromAnki: c.fromAnki } : null;
 }
 
@@ -36,27 +36,22 @@ export async function cachedKnownWords(): Promise<{ known: Set<string>; fromAnki
 export async function knownWords(): Promise<{ known: Set<string>; fromAnki: number }> {
   const st = settings.value;
   const known = new Set<string>();
-  for (const n of await listNotes()) if (n.fields.expression) known.add(n.fields.expression);
+  for (const n of await listNotes()) if (n.fields.expression && (n.profile ?? 'ja') === st.profile) known.add(n.fields.expression);
   let fromAnki = 0;
   if (usesApi(st)) {
-    // Each note type's word field: the one mapped to {expression}.
+    // Every note in the deck counts, whatever its note type. The word is the field mapped to
+    // {expression} for note types that have a mapping here, and the first field for the others.
     const mappings: Record<string, Record<string, string>> = { ...st.anki.savedFields };
     if (st.anki.model) mappings[st.anki.model] = st.anki.fields;
-    const wordField = (fields: Record<string, string>) => {
-      const entries = Object.entries(fields);
-      return (entries.find(([, t]) => t.trim() === '{expression}') ?? entries.find(([, t]) => t.includes('{expression}')))?.[0];
-    };
-    const c = client(st);
-    const available = new Set(await c.modelNames().catch(() => [] as string[]));
+    const wordField: Record<string, string> = {};
     for (const [model, fields] of Object.entries(mappings)) {
-      const field = wordField(fields);
-      if (!field || (available.size && !available.has(model))) continue;
-      // The chosen deck for the note type in use; other note types are read wherever their cards are.
-      const values = await c.fieldValues(model, field, model === st.anki.model ? st.anki.deck : '').catch(() => [] as string[]);
-      for (const v of values) { const w = strip(v); if (w) { known.add(w); fromAnki++; } }
+      const entries = Object.entries(fields);
+      const f = (entries.find(([, t]) => t.trim() === '{expression}') ?? entries.find(([, t]) => t.includes('{expression}')))?.[0];
+      if (f) wordField[model] = f;
     }
+    for (const v of await client(st).deckWords(st.anki.deck, wordField)) { const w = strip(v); if (w) { known.add(w); fromAnki++; } }
   }
-  await setMeta(KNOWN, { words: [...known], fromAnki, at: Date.now() } satisfies KnownCache).catch(() => {});
+  await setMeta(knownKey(), { words: [...known], fromAnki, at: Date.now() } satisfies KnownCache).catch(() => {});
   return { known, fromAnki };
 }
 
@@ -115,4 +110,28 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
     if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
   }
   return out;
+}
+
+// --- Marks kept per page ---------------------------------------------------------------------------
+
+/** New-word marks worked out so far this session, by page: toggling, coming back to a page, or a page checked ahead of time costs nothing. */
+const marksCache = new Map<string, { text: string; marks: Set<number> }>();
+/** Changes whenever the known-words list or the range does: marks from before no longer apply. */
+let filterStamp = 0;
+let lastFilter: ReviewFilter | null = null;
+const stampOf = (f: ReviewFilter) => { if (f !== lastFilter) { lastFilter = f; filterStamp++; marksCache.clear(); } return filterStamp; };
+
+/** The characters of `text` that belong to words the user doesn't have; remembered under `pageKey`. */
+export async function unknownMarksFor(pageKey: string, text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ marks: Set<number>; cached: boolean } | null> {
+  const key = `${stampOf(filter)}|${pageKey}`;
+  const joined = text.join('');
+  const hit = marksCache.get(key);
+  if (hit && hit.text === joined) return { marks: hit.marks, cached: true };
+  const spans = await unknownSpans(text, filter, stale);
+  if (stale()) return null;
+  const marks = new Set<number>();
+  for (const sp of spans) for (let i = sp.start; i < sp.end; i++) marks.add(i);
+  if (marksCache.size > 200) marksCache.delete(marksCache.keys().next().value!);
+  marksCache.set(key, { text: joined, marks });
+  return { marks, cached: false };
 }

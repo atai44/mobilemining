@@ -15,6 +15,7 @@ interface AnkiDroidPlugin {
   findDuplicates(o: { model: string; key: string }): Promise<{ ids: string[] }>;
   existing(o: { ids: string[] }): Promise<{ ids: string[] }>;
   fieldValues(o: { model: string; field: string }): Promise<{ values: string[] }>;
+  deckWords(o: { deck: string; fields: Record<string, string> }): Promise<{ values: string[] }>;
   addNote(o: { model: string; deck: string; fields: Record<string, string>; tags: string[] }): Promise<{ id: string }>;
   updateNote(o: { id: string; model: string; fields: Record<string, string> }): Promise<void>;
   addMedia(o: { name: string; ext: string; kind: 'image' | 'audio'; data: string }): Promise<{ tag: string; name: string }>;
@@ -64,6 +65,11 @@ export class AnkiDroidClient {
 
   async findDuplicateNotes(model: string, key: string): Promise<number[]> {
     return (await AnkiDroid.findDuplicates({ model, key })).ids.map(Number);
+  }
+
+  /** The word of every note in a deck, whatever its note type (see AnkiConnect.deckWords). */
+  async deckWords(deck: string, wordField: Record<string, string>): Promise<string[]> {
+    return (await AnkiDroid.deckWords({ deck, fields: wordField })).values;
   }
 
   /** One field's value from every note of the note type (AnkiDroid can't narrow this to a deck). */

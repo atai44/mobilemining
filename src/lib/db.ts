@@ -16,6 +16,8 @@ export interface MinedNote {
   status: 'pending' | 'added' | 'error';
   error?: string;
   ankiNoteId?: number;
+  /** The profile it was mined in (none: the first, Japanese, profile). */
+  profile?: string;
   /** The scan it was mined from (and the PDF page): opens it again if that scan was saved. */
   scan?: { ref: string; page?: number };
 }
@@ -232,14 +234,14 @@ export async function installCedict(base: string, onProgress: InstallProgress): 
 }
 
 /** CC-CEDICT entries whose pinyin starts with what was typed (tones ignored), exact matches and short words first. */
-export async function lookupZhPinyin(typed: string, limit = 40): Promise<ZhEntry[]> {
+export async function lookupZhPinyin(typed: string, limit = 40, keep: (e: ZhEntry) => boolean = () => true): Promise<ZhEntry[]> {
   const q = pinyinKey(typed);
   if (!q) return [];
   const db = await openDb();
   const index = db.transaction('zterms').objectStore('zterms').index('keys');
   const hits = (await promisify(index.getAll(IDBKeyRange.bound(`py:${q}`, `py:${q}\uffff`), 400))) as ZhEntry[];
   const seen = new Set<number>();
-  return hits.filter((e) => !seen.has(e.id) && seen.add(e.id))
+  return hits.filter((e) => !seen.has(e.id) && seen.add(e.id)).filter(keep)
     .sort((a, b) => Number(pinyinKey(b.p) === q) - Number(pinyinKey(a.p) === q) || a.t.length - b.t.length || a.id - b.id)
     .slice(0, limit);
 }
@@ -353,6 +355,8 @@ export interface PageSnap {
 export interface SavedScan {
   id: string;
   name: string;
+  /** The profile it was saved in (none: the first, Japanese, profile). */
+  profile?: string;
   /** 'album': several photos taken as one document (multi-scan). */
   kind: 'image' | 'pdf' | 'text' | 'album';
   created: number;

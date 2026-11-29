@@ -202,15 +202,60 @@ async function prefetchPdf(n: number) {
     const snap = doc.snaps.get(n);
     if (snap && !(textChars >= 4 && untouched(snap))) Object.assign(pg, pageFromSnap(snap));
     else if (textChars >= 4) { pg.extra = lines; pg.phase = 'done'; }
-    else { pg.phase = 'read'; pg.session = new OcrSession(canvas, { ...o }, () => scheduleRebuild()); }
+    else {
+      pg.phase = 'read';
+      let told = false;
+      const sess: OcrSession = new OcrSession(canvas, { ...o }, () => { scheduleRebuild(); if (sess.finished && !told) { told = true; aheadDone(n); } });
+      pg.session = sess;
+    }
+    doc.ahead.add(n);
     pdfPages.set(n, { page: pg, scan: { ...blankScan(canvas, url, `${doc.name} p.${n}`, doc.ref), doc: { page: n, pages: doc.doc.numPages } } });
     trimPdfPages();
+    if (pg.phase === 'done') aheadDone(n);
   } catch (e) {
     console.warn('read ahead', e);
   } finally {
     prefetching = 0;
   }
 }
+/** How many pages beyond the one on screen are read ahead. */
+const AHEAD = 3;
+/** Told when a page that isn't on screen has been read: (document, page number, its text). */
+let pageReadHook: ((ref: string, pageNo: number, text: string[]) => void) | null = null;
+export const setPageReadHook = (fn: typeof pageReadHook) => { pageReadHook = fn; };
+
+/** A page read ahead is ready: pass its text on (new words are checked ahead too), keep only its reading unless it is the very next page, and go on to the one after. */
+function aheadDone(n: number) {
+  const doc = pdf;
+  const st = pdfPages.get(n);
+  if (!doc || !st) return;
+  const snap = snapOf(st.page, st.scan);
+  try {
+    const laid = arrange(processFurigana(snap.lines as OcrLine[], settings.value.display.furigana), null);
+    pageReadHook?.(doc.ref, n, textFromLines(laid).text);
+  } catch (e) { console.warn('ahead text', e); }
+  const cur = scan.value?.doc?.page ?? 0;
+  if (n !== cur + 1 && st.page.session) {
+    // Further ahead than the next page: the picture is let go, what was read is kept.
+    doc.snaps.set(n, snap);
+    dropStash(st);
+    pdfPages.delete(n);
+  }
+  setTimeout(readAhead, 0);
+}
+
+/** Reads the next unread page within AHEAD of the page on screen, one at a time. */
+function readAhead() {
+  const doc = pdf;
+  const cur = scan.value?.doc?.page;
+  if (!doc || !cur || scan.value?.ref !== doc.ref) return;
+  for (let n = cur + 1; n <= Math.min(cur + AHEAD, doc.doc.numPages); n++) {
+    if (pdfPages.has(n) || doc.snaps.has(n) || (doc.ahead.has(n) && n !== cur + 1)) continue;
+    void prefetchPdf(n);
+    return;
+  }
+}
+
 function trimPdfPages() {
   while (pdfPages.size > MAX_PDF_PAGES) {
     const [k, st] = pdfPages.entries().next().value!;
@@ -354,7 +399,7 @@ export function rebuild() {
     readStarted = 0;
   }
   if (phase === 'done' && !lines.length && !s.busy) showToast('No text found', 'info');
-  if (phase === 'done' && s.doc) void prefetchPdf(s.doc.page + 1);
+  if (phase === 'done' && s.doc) readAhead();
   if (phase === 'done' && lines.length) void keepReading();
   if (phase === 'done' && lines.length) scheduleTurnAhead();
 }
@@ -363,7 +408,7 @@ export function rebuild() {
 
 const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
 /** The open PDF: its file (for saving), and readings of its pages from a saved scan. */
-let pdf: { doc: PDFDocumentProxy; name: string; ref: string; file: Blob; snaps: Map<number, PageSnap>; key: string; texts: Map<number, string> } | null = null;
+let pdf: { doc: PDFDocumentProxy; name: string; ref: string; file: Blob; snaps: Map<number, PageSnap>; key: string; texts: Map<number, string>; /** Pages already read ahead once (not read ahead again after being put away). */ ahead: Set<number> } | null = null;
 
 // The page each PDF was last on (by file name and size), so reopening it carries on from there.
 const LAST_PAGES = 'mobilemining.pdfPages';
@@ -431,7 +476,7 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   try {
     const doc = await openPdf(await file.arrayBuffer(), BASE);
     void pdf?.doc.cleanup();
-    pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map(), key: `${name}|${file.size}`, texts: new Map() };
+    pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map(), key: `${name}|${file.size}`, texts: new Map(), ahead: new Set() };
     // A PDF opens where it was left, saved or not.
     await showPdfPage(saved?.page ?? lastPages()[pdf.key] ?? 1);
   } catch (e) {
@@ -1111,7 +1156,7 @@ export async function saveCurrentScan(name?: string): Promise<SavedScan> {
   const s = scan.value;
   if (!s) throw new Error('Nothing to save');
   const old = savedScans.value.find((x) => x.id === s.ref);
-  const base = { id: s.ref, created: old?.created ?? Date.now(), opened: Date.now() };
+  const base = { id: s.ref, created: old?.created ?? Date.now(), opened: Date.now(), profile: settings.value.profile };
   const json = (v: unknown) => new Blob([JSON.stringify(v)]).size;
   let rec: SavedScan, file: Blob | undefined, saved: Record<number, PageSnap> = {};
   if (!s.canvas) {
@@ -1244,7 +1289,7 @@ export async function importScanFile(file: Blob): Promise<string> {
   if (data.format !== 1 || !data.scan?.id || !data.scan.kind) throw new Error('This scan file was made by a newer version');
   const original = entries.original ? new Blob([entries.original as BlobPart], { type: data.scan.kind === 'pdf' ? 'application/pdf' : data.scan.kind === 'album' ? 'application/zip' : 'image/jpeg' }) : undefined;
   if (data.scan.kind !== 'text' && !original) throw new Error('The scan file is incomplete');
-  await putScan({ ...data.scan, opened: Date.now() }, original, data.pages ?? {});
+  await putScan({ ...data.scan, opened: Date.now(), profile: settings.value.profile }, original, data.pages ?? {});
   await refreshSavedScans();
   return data.scan.id;
 }

@@ -58,6 +58,8 @@ jobs:
         continue-on-error: true
         run: |
           npx cap sync android
+          # Dictionaries are downloaded by the user from the site, not packed into the app
+          rm -rf android/app/src/main/assets/public/dict
           cd android
           build() { ./gradlew --no-daemon assembleRelease -PmmVersionCode=${{ github.run_number }} -PmmVersionName=1.0.${{ github.run_number }}; }
           # A download refused by the package server (HTTP 429) usually works a minute later
