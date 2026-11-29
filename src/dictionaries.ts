@@ -2,7 +2,7 @@
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
 import { isNative } from './lib/native';
-import { listScans, listNotes, deleteScan, deleteNote, entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
+import { listScans, listNotes, deleteScan, deleteNote, entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, prefixesAlive, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
 import { deleteDictionary, dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC, addProfile, deleteProfile, dictionariesElsewhere, switchProfile, syncDictionaryList, type Language } from './lib/settings';
@@ -42,15 +42,39 @@ export function occurrenceFreqDicts(): Set<string> {
 // short words and endings that every lookup asks about ("は", "の", "した"…) are then fetched from
 // storage once, not at every tap and every position of a page being checked for new words.
 type Batch<V> = (keys: string[]) => Promise<Map<string, V[]>>;
-const memo = { sig: '', maps: new Map<string, Map<string, unknown[] | null>>() };
-export function forgetLookups() { memo.sig = ''; memo.maps.clear(); }
-function remembered<V>(name: string, fetch: Batch<V>): Batch<V> {
+const memo = { sig: '', maps: new Map<string, Map<string, unknown[] | null>>(), dead: new Map<string, Set<string>>(), live: new Map<string, Set<string>>() };
+export function forgetLookups() { memo.sig = ''; memo.maps.clear(); memo.dead.clear(); memo.live.clear(); }
+const setOf = (m: Map<string, Set<string>>, name: string) => { let s = m.get(name); if (!s) { s = new Set(); m.set(name, s); } return s; };
+/**
+ * `alive` tells which beginnings occur in the dictionary at all. A lookup asks for every length
+ * of text from a position (up to 20 characters, each with its uninflected forms), and nearly
+ * all the long ones can be ruled out by their first few characters without being asked for.
+ */
+function remembered<V>(name: string, fetch: Batch<V>, alive?: (prefixes: string[]) => Promise<Set<string>>): Batch<V> {
   return async (keys) => {
     let map = memo.maps.get(name) as Map<string, V[] | null> | undefined;
     if (!map) { map = new Map(); memo.maps.set(name, map as Map<string, unknown[] | null>); }
-    const missing = keys.filter((k) => !map!.has(k));
+    const sig = memo.sig;
+    let missing = keys.filter((k) => !map!.has(k));
+    if (alive && missing.length > 4) {
+      const dead = setOf(memo.dead, name), live = setOf(memo.live, name);
+      for (const n of [3, 6]) {
+        const ask = new Set<string>();
+        for (const k of missing) if (k.length > n) { const p = k.slice(0, n); if (!dead.has(p) && !live.has(p)) ask.add(p); }
+        if (ask.size) {
+          const ok = await alive([...ask]);
+          if (memo.sig !== sig) break;
+          if (dead.size > 200000) dead.clear();
+          if (live.size > 200000) live.clear();
+          for (const p of ask) (ok.has(p) ? live : dead).add(p);
+        }
+        missing = missing.filter((k) => !(k.length > n && dead.has(k.slice(0, n)) && (map!.set(k, null), true)));
+      }
+    }
     if (missing.length) {
       const got = await fetch(missing);
+      // (Answers that arrive after the dictionaries changed are used once, not kept.)
+      if (memo.sig !== sig) { const out = new Map<string, V[]>(); for (const k of keys) { const v = got.get(k) ?? map.get(k); if (v) out.set(k, v); } return out; }
       if (map.size > 80000) map.clear();
       for (const k of missing) map.set(k, got.get(k) ?? null);
     }
@@ -59,6 +83,9 @@ function remembered<V>(name: string, fetch: Batch<V>): Batch<V> {
     return out;
   };
 }
+const aliveY = (p: string[]) => prefixesAlive('yterms', ['expression', 'reading'], p);
+const aliveBuiltin = (p: string[]) => prefixesAlive('terms', ['keys'], p);
+const aliveZh = (p: string[]) => prefixesAlive('zterms', ['keys'], p);
 
 export async function lookupAt(text: string[], index: number): Promise<TermResult[]> {
   const enabled = enabledDictionaries();
@@ -66,16 +93,16 @@ export async function lookupAt(text: string[], index: number): Promise<TermResul
   const sig = `${settings.value.profile}|${dicts.value?.jmdict ? 1 : 0}${dicts.value?.cedict?.v ?? 0}|${[...enabled].sort().join('\u0001')}|${[...imported].sort().join('\u0001')}`;
   if (memo.sig !== sig) { forgetLookups(); memo.sig = sig; }
   const common = {
-    yomitan: imported.size ? remembered('yomitan', (keys: string[]) => lookupYTerms(keys, imported)) : undefined,
+    yomitan: imported.size ? remembered('yomitan', (keys: string[]) => lookupYTerms(keys, imported), aliveY) : undefined,
     meta: imported.size ? remembered('meta', (exprs: string[]) => lookupTermMeta(exprs, imported)) : undefined,
     occurrenceFreqDicts: occurrenceFreqDicts(),
     crossLineBreaks: !settings.value.display.hardLineBreaks,
   };
   if (settings.value.language === 'zh') {
-    return findTermsZh(text, index, { ...common, builtinZh: enabled.has(BUILTIN_CEDICT) ? remembered('zh', lookupZh) : null, dictOrder: settings.value.dictionaries.map((d) => d.name), taiwan: settings.value.zh.taiwan });
+    return findTermsZh(text, index, { ...common, builtinZh: enabled.has(BUILTIN_CEDICT) ? remembered('zh', lookupZh, aliveZh) : null, dictOrder: settings.value.dictionaries.map((d) => d.name), taiwan: settings.value.zh.taiwan });
   }
   const order = settings.value.dictionaries.map((d) => (d.name === BUILTIN_JMDICT ? BUILTIN_DICT : d.name));
-  return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? remembered('builtin', lookupKeys) : null, dictOrder: order });
+  return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? remembered('builtin', lookupKeys, aliveBuiltin) : null, dictOrder: order });
 }
 
 /** Switches to another profile, bringing its dictionaries, Anki target, cards and saved scans with it. */

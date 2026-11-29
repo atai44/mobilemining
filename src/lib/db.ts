@@ -299,6 +299,21 @@ export async function lookupKeys(keys: string[]): Promise<Map<string, Entry[]>> 
   return out;
 }
 
+/**
+ * Which of `prefixes` begin at least one key of one of the store's `indexes`. One cheap seek
+ * each: used to skip asking for the many longer strings that cannot be in a dictionary.
+ */
+export async function prefixesAlive(storeName: string, indexes: string[], prefixes: string[]): Promise<Set<string>> {
+  const db = await openDb();
+  const store = db.transaction(storeName).objectStore(storeName);
+  const out = new Set<string>();
+  await Promise.all(prefixes.flatMap((p) => indexes.map(async (ix) => {
+    const hit = await promisify(store.index(ix).getKey(IDBKeyRange.bound(p, p + '\uffff')));
+    if (hit !== undefined) out.add(p);
+  })));
+  return out;
+}
+
 export async function getKanji(c: string): Promise<Kanji | undefined> {
   const db = await openDb();
   return promisify(db.transaction('kanji').objectStore('kanji').get(c)) as Promise<Kanji | undefined>;
