@@ -27,3 +27,7 @@ export const ZoomOutIcon = (p: P) => <Svg {...p}><circle cx="11" cy="11" r="6" /
 export const EyeIcon = ({ slash, size = 22 }: { slash?: boolean; size?: number }) => (
   <Svg size={size}><path d="M2.500 12s3.500-6 9.500-6 9.500 6 9.500 6-3.500 6-9.500 6-9.500-6-9.500-6z" /><circle cx="12" cy="12" r="2.800" />{slash && <path d="M4.500 19.500l15-15" />}</Svg>
 );
+export const CheckIcon = (p: P) => <Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>;
+export const CrossIcon = (p: P) => <Svg {...p}><path d="M6 6l12 12M18 6L6 18" /></Svg>;
+export const PagesIcon = (p: P) => <Svg {...p}><rect x="4" y="7" width="12" height="14" rx="1.5" /><path d="M8 7V4.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1h-3" /></Svg>;
+export const AddPageIcon = (p: P) => <Svg {...p}><path d="M4 8h3l1.500-2h7L17 8h3v11H4z" /><path d="M12 10.500v6M9 13.500h6" /></Svg>;

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf, textLang } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf, textLang , multiScan } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
   rereadSection, createArea, updateArea, deleteArea, areaCorners, findInPdf, setPageDirection, setPageReadHook, type Area, type PdfHit,
+  isOpenAlbum,
 } from '../scanActions';
 import type { LaidOutLine } from '../lib/ocr/layout';
 import { inArea } from '../lib/areas';
@@ -13,7 +14,7 @@ import { lookupAround, lookupAt as dictLookup } from '../dictionaries';
 import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
-import { CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
+import { AddPageIcon, CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
 import { cachedKnownWords, knownWords, unknownMarksFor } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
@@ -513,6 +514,7 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
         {/* The direction the page isn't read in: tapping reads it that way */}
         <Tool icon={<span lang={textLang()}>{vertical ? '横' : '縦'}</span>} label={vertical ? 'Horizontal' : 'Vertical'} onClick={() => setPageDirection(vertical ? 'horizontal' : 'vertical')} title="Read the text in the other direction" testid="direction" />
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
+        {isOpenAlbum(s.ref) && <Tool icon={<AddPageIcon />} label="Add pages" onClick={() => (multiScan.value = 'add')} title="Take more photos for this scan" testid="add-pages" />}
         {s.doc && s.doc.pages > 1 && (
           <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
         )}

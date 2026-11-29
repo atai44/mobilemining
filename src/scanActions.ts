@@ -549,6 +549,22 @@ export function addAlbumPage(photo: Blob): number {
 }
 
 export const albumPageCount = () => album?.pages.length ?? 0;
+/** Whether the scan with this ref is the open album (pages can be added to it). */
+export const isOpenAlbum = (ref: string | undefined) => !!album && album.ref === ref;
+
+/** After photos were added to the open album: shows the first new page (`from`), and a saved scan is saved again with them. */
+export async function showAddedAlbumPages(from: number) {
+  const al = album;
+  if (!al) return;
+  const pages = al.pages.length;
+  for (const st of pdfPages.values()) if (st.scan.ref === al.ref && st.scan.doc) st.scan = { ...st.scan, doc: { ...st.scan.doc, pages } };
+  const cur = scan.value;
+  if (cur?.ref !== al.ref) return openAlbum(from);
+  if (cur.doc) scan.value = { ...cur, doc: { ...cur.doc, pages } };
+  view.value = 'scan';
+  await showAlbumPage(from);
+  if (savedScans.value.some((x) => x.id === al.ref)) await saveCurrentScan();
+}
 
 /** Reads the album's unread pages one after another, keeping only what was read (not the big pictures). */
 async function readAlbumPages() {

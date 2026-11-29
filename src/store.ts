@@ -43,6 +43,8 @@ export const dicts = signal<DictStatus | null>(null);
 export const scan = signal<Scan | null>(null);
 /** A photo or PDF is being opened (decoded): shown on the Read tab until the page appears. */
 export const opening = signal<string | null>(null);
+/** The camera for several pages: for a new scan, or adding pages to the one that is open. */
+export const multiScan = signal<null | 'new' | 'add'>(null);
 /** Dictionary install / import progress. Kept here so it survives leaving the Settings tab. */
 export const dictProgress = signal<{ stage: string; done: number; total: number } | null>(null);
 export const dictErrors = signal<string[]>([]);

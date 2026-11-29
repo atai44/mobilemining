@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan, textLang } from '../store';
+import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan, textLang , multiScan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
 import { addAlbumPage, ensureOcrEngine, importScanFile, openAlbum, startAlbum, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
 import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
@@ -11,7 +11,6 @@ import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
 import { Popup } from './Popup';
 import { SavedStrip } from './SavedScans';
-import { MultiScan } from './MultiScan';
 import { MineSheet } from './MineSheet';
 import { isAndroid } from '../lib/anki';
 import { isNative, readClipboardText } from '../lib/native';
@@ -105,7 +104,6 @@ export function CaptureView() {
   // Romaji that is also an English word ("same", "hate"): the English reading is one tap away.
   const [asEnglish, setAsEnglish] = useState(false);
   const [mine, setMine] = useState<TermResult | null>(null);
-  const [multi, setMulti] = useState(false);
   const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
   const endHold = () => { if (hold.current.timer) clearTimeout(hold.current.timer); hold.current.timer = null; };
   // A pattern (*通*, <氵>…) lists the words it matches; tapping one looks it up, and the pattern
@@ -241,9 +239,9 @@ export function CaptureView() {
         {/* A tap takes one photo with the system camera; holding opens the camera for several pages in a row */}
         <button
           class="big-button" title="Camera" aria-label="Take a photo (hold for several pages)" data-testid="camera-button"
-          onPointerDown={() => { hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; setMulti(true); }, 550); }}
+          onPointerDown={() => { hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; (multiScan.value = 'new'); }, 550); }}
           onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold}
-          onContextMenu={(e) => { e.preventDefault(); endHold(); hold.current.fired = true; setMulti(true); }}
+          onContextMenu={(e) => { e.preventDefault(); endHold(); hold.current.fired = true; (multiScan.value = 'new'); }}
           onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } cameraRef.current?.click(); }}
         >
           <CameraIcon /><span class="big-hint">hold: several pages</span>
@@ -253,7 +251,6 @@ export function CaptureView() {
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
       <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},${TEXT_EXTENSIONS.map((e) => '.' + e).join(',')},text/*,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream,application/zip`} multiple hidden onChange={onFile} data-testid="file-input" />
 
-      {multi && <MultiScan onClose={() => setMulti(false)} />}
       <SavedStrip />
 
       <OcrCard />

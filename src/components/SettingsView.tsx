@@ -13,7 +13,8 @@ import { AdvancedSettings } from './settings/AdvancedSettings';
 
 export function SettingsView() {
   const st = settings.value;
-  const quote = quoteOfTheDay();
+  const zh = settings.value.language === 'zh';
+  const quote = quoteOfTheDay(new Date(), zh ? 'zh' : 'ja');
   return (
     <div class="page settings">
       <header class="page-header"><h1>Settings</h1></header>
@@ -77,7 +78,7 @@ export function SettingsView() {
           </div>
           <p class="sample-text" lang={textLang()} style={{ fontSize: `${st.display.fontSize}px` }} data-testid="sample-text">
             {quote.text}
-            <span class="sample-source">{quote.author}『{quote.work}』</span>
+            <span class="sample-source">{quote.author}{zh ? `《${quote.work}》` : `『${quote.work}』`}</span>
           </p>
         </div>
         <Toggle label="縦書き text" checked={st.display.vertical} onChange={(v) => updateSettings((s) => (s.display.vertical = v))} />

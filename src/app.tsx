@@ -1,10 +1,11 @@
 import { useEffect } from 'preact/hooks';
-import { view, toast, refreshDicts, scan, lookupPanel, immersive, showToast, type View } from './store';
+import { view, toast, refreshDicts, scan, lookupPanel, immersive, showToast, type View , multiScan } from './store';
 import { recoverInterruptedImports } from './lib/yomitan/importer';
 import { refreshDictionaries } from './dictionaries';
 import { closeLookupPanel, isNative, pendingLookup } from './lib/native';
 import { openText } from './scanActions';
 import { CaptureView } from './components/CaptureView';
+import { MultiScan } from './components/MultiScan';
 import { ScanView } from './components/ScanView';
 import { NotesView } from './components/NotesView';
 import { SettingsView } from './components/SettingsView';
@@ -68,6 +69,7 @@ export function App() {
   return (
     <div class={`app${plain ? ' immersive' : ''}`}>
       <main class="main">
+        {multiScan.value && <MultiScan key={multiScan.value} add={multiScan.value === 'add'} onClose={() => (multiScan.value = null)} />}
         {v === 'capture' && <CaptureView />}
         {v === 'scan' && <ScanView />}
         {v === 'notes' && <NotesView />}
