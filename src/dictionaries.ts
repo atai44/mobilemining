@@ -16,6 +16,7 @@ export const installedDictionaries = signal<DictionaryRecord[]>([]);
 
 export async function refreshDictionaries() {
   invalidateDictionaryCache();
+  forgetLookups();
   const list = await cachedDictionaries();
   installedDictionaries.value = list;
   const synced = syncDictionaryList(settings.value.dictionaries, list.map((d) => d.title), settings.value.language, dictionariesElsewhere(settings.value));
@@ -37,20 +38,44 @@ export function occurrenceFreqDicts(): Set<string> {
   return new Set(installedDictionaries.value.filter((d) => d.frequencyMode === 'occurrence-based').map((d) => d.title));
 }
 
+// Dictionary answers are remembered by key for as long as the same dictionaries are in use: the
+// short words and endings that every lookup asks about ("は", "の", "した"…) are then fetched from
+// storage once, not at every tap and every position of a page being checked for new words.
+type Batch<V> = (keys: string[]) => Promise<Map<string, V[]>>;
+const memo = { sig: '', maps: new Map<string, Map<string, unknown[] | null>>() };
+export function forgetLookups() { memo.sig = ''; memo.maps.clear(); }
+function remembered<V>(name: string, fetch: Batch<V>): Batch<V> {
+  return async (keys) => {
+    let map = memo.maps.get(name) as Map<string, V[] | null> | undefined;
+    if (!map) { map = new Map(); memo.maps.set(name, map as Map<string, unknown[] | null>); }
+    const missing = keys.filter((k) => !map!.has(k));
+    if (missing.length) {
+      const got = await fetch(missing);
+      if (map.size > 80000) map.clear();
+      for (const k of missing) map.set(k, got.get(k) ?? null);
+    }
+    const out = new Map<string, V[]>();
+    for (const k of keys) { const v = map.get(k); if (v) out.set(k, v); }
+    return out;
+  };
+}
+
 export async function lookupAt(text: string[], index: number): Promise<TermResult[]> {
   const enabled = enabledDictionaries();
   const imported = new Set(installedDictionaries.value.map((d) => d.title).filter((t) => enabled.has(t)));
+  const sig = `${settings.value.profile}|${dicts.value?.jmdict ? 1 : 0}${dicts.value?.cedict?.v ?? 0}|${[...enabled].sort().join('\u0001')}|${[...imported].sort().join('\u0001')}`;
+  if (memo.sig !== sig) { forgetLookups(); memo.sig = sig; }
   const common = {
-    yomitan: imported.size ? (keys: string[]) => lookupYTerms(keys, imported) : undefined,
-    meta: imported.size ? (exprs: string[]) => lookupTermMeta(exprs, imported) : undefined,
+    yomitan: imported.size ? remembered('yomitan', (keys: string[]) => lookupYTerms(keys, imported)) : undefined,
+    meta: imported.size ? remembered('meta', (exprs: string[]) => lookupTermMeta(exprs, imported)) : undefined,
     occurrenceFreqDicts: occurrenceFreqDicts(),
     crossLineBreaks: !settings.value.display.hardLineBreaks,
   };
   if (settings.value.language === 'zh') {
-    return findTermsZh(text, index, { ...common, builtinZh: enabled.has(BUILTIN_CEDICT) ? lookupZh : null, dictOrder: settings.value.dictionaries.map((d) => d.name), taiwan: settings.value.zh.taiwan });
+    return findTermsZh(text, index, { ...common, builtinZh: enabled.has(BUILTIN_CEDICT) ? remembered('zh', lookupZh) : null, dictOrder: settings.value.dictionaries.map((d) => d.name), taiwan: settings.value.zh.taiwan });
   }
   const order = settings.value.dictionaries.map((d) => (d.name === BUILTIN_JMDICT ? BUILTIN_DICT : d.name));
-  return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? lookupKeys : null, dictOrder: order });
+  return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? remembered('builtin', lookupKeys) : null, dictOrder: order });
 }
 
 /** Switches to another profile, bringing its dictionaries, Anki target, cards and saved scans with it. */

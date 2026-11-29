@@ -92,10 +92,24 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
   const listed = freqDicts[0]?.counts.termMeta ?? 0;
   const out: { start: number; end: number }[] = [];
   let steps = 0;
+  // Lookups are started for a stretch of positions ahead of the one being decided, so several
+  // run at once. (Some are for positions a longer word then skips over: a little wasted work
+  // for a lot less waiting.)
+  const AHEAD = 12;
+  const started = new Map<number, Promise<TermResult[]>>();
+  const look = (from: number) => {
+    for (let j = from, n = 0; j < text.length && n < AHEAD; j++) {
+      if (!JA.test(text[j])) continue;
+      n++;
+      if (!started.has(j)) { const p = lookupAt(text, j); p.catch(() => {}); started.set(j, p); }
+    }
+    return started.get(from)!;
+  };
   for (let i = 0; i < text.length; ) {
     if (stale()) return out;
     if (!JA.test(text[i])) { i++; continue; }
-    const results = await lookupAt(text, i);
+    const results = await look(i);
+    started.delete(i);
     const top = results[0];
     if (!top) { i++; continue; }
     const span = Math.max(1, top.span ?? top.length);

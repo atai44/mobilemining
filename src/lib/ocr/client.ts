@@ -73,8 +73,9 @@ function helperCount(): number {
   if (globalThis.crossOriginIsolated) return 0; // the main worker is already multi-threaded
   const cores = navigator.hardwareConcurrency || 2;
   const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
-  const byCores = cores >= 8 ? 2 : cores >= 4 ? 1 : 0;
-  const byMem = mem <= 2 ? 0 : mem <= 4 ? 1 : 2;
+  // (The browser reports memory as a class, 8 being the highest: 8 GB or more.)
+  const byCores = cores >= 8 ? 3 : cores >= 4 ? 1 : 0;
+  const byMem = mem <= 2 ? 0 : mem <= 4 ? 1 : mem < 8 ? 2 : 3;
   return Math.min(byCores, byMem);
 }
 
