@@ -605,3 +605,7 @@ select { max-width: 100%; min-width: 0; }
 .shutter:active { background: #999; }
 .multiscan-error { margin: auto; padding: 24px; color: #fff; text-align: center; }
 .capture-buttons .big-button { -webkit-touch-callout: none; user-select: none; }
+
+/* Text documents: on to the next page at the end of this one */
+.text-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 8px; font-size: 1rem; writing-mode: horizontal-tb; font-family: system-ui, sans-serif; }
+.text-pager .button { min-width: 84px; min-height: 46px; }

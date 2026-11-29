@@ -386,6 +386,14 @@ export interface PdfHit { page: number; before: string; match: string; after: st
 export async function findInPdf(query: string, onProgress?: (page: number, pages: number) => void): Promise<PdfHit[]> {
   const doc = pdf;
   const q = query.trim().normalize('NFC');
+  if (texts && q) {
+    const needle = q.replace(/\s+/g, '');
+    return texts.pages.flatMap((p, i) => {
+      const flat = p.replace(/\s+/g, '');
+      const at = flat.indexOf(needle);
+      return at < 0 ? [] : [{ page: i + 1, before: flat.slice(Math.max(0, at - 10), at), match: flat.slice(at, at + needle.length), after: flat.slice(at + needle.length, at + needle.length + 14) }];
+    });
+  }
   if (!doc || !q) return [];
   const linesText = (lines: unknown[]) => (lines as OcrLine[]).map((l) => l.text).join('');
   const hits: PdfHit[] = [];
@@ -411,6 +419,7 @@ export async function findInPdf(query: string, onProgress?: (page: number, pages
 
 export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: string; snaps: Map<number, PageSnap>; page: number }) {
   album = null;
+  texts = null;
   page.session?.cancel();
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
@@ -433,6 +442,42 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   }
 }
 
+// --- Text documents: books, subtitles, documents ----------------------------------------------------
+
+/** The open text document: its pages (a chapter, or part of a long one, each). */
+let texts: { name: string; ref: string; key: string; pages: string[] } | null = null;
+
+/** Opens pages of plain text as a document on the Read tab, where it was left last time. */
+export function openTextDoc(name: string, pages: string[], opts: { ref?: string; key?: string; page?: number } = {}) {
+  if (!pages.length) throw new Error('No text in this file');
+  page.session?.cancel();
+  if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
+  clearTurns();
+  clearPdfPages();
+  void pdf?.doc.cleanup();
+  pdf = null;
+  album = null;
+  scan.value = null;
+  const key = opts.key ?? `${name}|${pages.length}|${pages[0].length}`;
+  texts = { name, ref: opts.ref ?? newRef(), key, pages };
+  showTextPage(opts.page ?? lastPages()[key] ?? 1);
+}
+
+function showTextPage(n: number) {
+  const t = texts;
+  if (!t) return;
+  const num = Math.min(Math.max(1, n), t.pages.length);
+  rememberPage(t.key, num);
+  page.session?.cancel();
+  page = freshPage();
+  const cps = Array.from(t.pages[num - 1].normalize('NFC'));
+  scan.value = {
+    ...blankScan(null, null, t.pages.length > 1 ? `${t.name} p.${num}` : t.name, t.ref),
+    text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), geom: cps.map(() => null), doc: { page: num, pages: t.pages.length },
+  };
+  view.value = 'scan';
+}
+
 // --- Multi-scan: several photos as one document ---------------------------------------------------
 
 /** The open album: its photos (JPEG), the pages read so far, and pages being read in the background. */
@@ -446,6 +491,7 @@ export function startAlbum(name = '', saved?: { ref: string; pages: Blob[]; snap
   clearPdfPages();
   void pdf?.doc.cleanup();
   pdf = null;
+  texts = null;
   album = { name: name || new Date().toLocaleString(), ref: saved?.ref ?? newRef(), pages: saved?.pages ?? [], snaps: saved?.snaps ?? new Map(), reading: new Map() };
 }
 
@@ -536,6 +582,7 @@ async function showAlbumPage(n: number) {
 
 /** Shows page n of the open PDF: its own text when it has some, otherwise OCR. */
 export async function showPdfPage(n: number) {
+  if (texts) return showTextPage(n);
   if (album) return showAlbumPage(n);
   if (!pdf) return;
   const pages = pdf.doc.numPages;
@@ -579,6 +626,7 @@ export async function showPdfPage(n: number) {
 
 export async function openImage(blob: Blob, source = '', saved?: { ref: string; snap?: PageSnap }) {
   album = null;
+  texts = null;
   void pdf?.doc.cleanup();
   pdf = null;
   // Go to the Read tab at once: decoding a camera photo takes a moment on a phone.
@@ -613,6 +661,7 @@ export function textDoc(text: string): Scan {
 
 export function openText(text: string, source = '', ref?: string) {
   album = null;
+  texts = null;
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   page.session?.cancel();
   clearTurns();
@@ -1066,8 +1115,10 @@ export async function saveCurrentScan(name?: string): Promise<SavedScan> {
   const json = (v: unknown) => new Blob([JSON.stringify(v)]).size;
   let rec: SavedScan, file: Blob | undefined, saved: Record<number, PageSnap> = {};
   if (!s.canvas) {
-    const text = s.text.join('');
-    rec = { ...base, name: s.source || text.slice(0, 24), kind: 'text', size: new Blob([text]).size, page: 1, pageCount: 1, text };
+    // A text document is saved whole (its pages apart with form feeds), and where it is open.
+    const whole = texts && texts.ref === s.ref ? texts : null;
+    const text = whole ? whole.pages.join('\f') : s.text.join('');
+    rec = { ...base, name: whole?.name ?? (s.source || text.slice(0, 24)), kind: 'text', size: new Blob([text]).size, page: s.doc?.page ?? 1, pageCount: whole?.pages.length ?? 1, text };
   } else {
     const thumb = (() => {
       const k = 160 / Math.max(s.canvas.width, s.canvas.height);
@@ -1145,7 +1196,12 @@ export async function openSavedScan(id: string, pageNo?: number) {
   const { scan: rec, file, pages } = got;
   await putScan({ ...rec, opened: Date.now() });
   void refreshSavedScans();
-  if (rec.kind === 'text') { openText(rec.text ?? '', rec.name, rec.id); autoLookup.value = false; return; }
+  if (rec.kind === 'text') {
+    const all = (rec.text ?? '').split('\f');
+    if (all.length > 1) openTextDoc(rec.name, all, { ref: rec.id, page: pageNo ?? rec.page });
+    else { openText(rec.text ?? '', rec.name, rec.id); autoLookup.value = false; }
+    return;
+  }
   if (!file) throw new Error('The saved file is missing');
   if (rec.kind === 'album') {
     const { unzipSync } = await import('fflate');

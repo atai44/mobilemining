@@ -949,6 +949,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
   onTap: (index: number, anchor: DOMRect) => void;
   onShowImage?: () => void;
 }) {
+  const [pageBar, setPageBar] = useState(false);
   const s = scan.value!;
   const d = settings.value.display;
   const [editing, setEditing] = useState(false);
@@ -984,6 +985,9 @@ function TextPanel({ highlight, onTap, onShowImage }: {
     return () => cancelAnimationFrame(id);
   }, [highlight?.start]);
 
+  // A new page of a text document starts at its top.
+  useLayoutEffect(() => { if (readerRef.current) { readerRef.current.scrollTop = 0; readerRef.current.scrollLeft = 0; } }, [s.doc?.page, s.ref]);
+
   const saveEdit = () => {
     setEditedText(draft);
     setEditing(false);
@@ -1007,8 +1011,12 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <Tool icon={<PencilIcon />} label="Edit" active={editing} onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit the text" />
         <Tool icon={<CopyIcon />} label="Copy" disabled={empty} onClick={copy} title="Copy the text" />
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
+        {s.doc && s.doc.pages > 1 && (
+          <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
+        )}
         <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
       </div>
+      {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       {editing ? (
         <div class="edit-box">
           <textarea lang="ja" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} style={{ fontSize: `${d.fontSize}px` }} />
@@ -1035,6 +1043,13 @@ function TextPanel({ highlight, onTap, onShowImage }: {
               }, rubyAt)}
             </p>
           ))}
+          {s.doc && s.doc.pages > 1 && !s.canvas && (
+            <div class="text-pager" data-testid="text-pager">
+              <button class="button" disabled={s.doc.page <= 1} onClick={() => void showPdfPage(s.doc!.page - 1)} data-testid="text-prev">‹ {s.doc.page - 1}</button>
+              <span class="muted small">{s.doc.page} / {s.doc.pages}</span>
+              <button class="button primary" disabled={s.doc.page >= s.doc.pages} onClick={() => void showPdfPage(s.doc!.page + 1)} data-testid="text-next">{s.doc.page + 1} ›</button>
+            </div>
+          )}
         </div>
       )}
     </section>

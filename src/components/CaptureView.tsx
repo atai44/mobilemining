@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
-import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, SCAN_EXT, textDoc } from '../scanActions';
+import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
+import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
 import { englishSearch, lookupAt, patternSearch } from '../dictionaries';
 import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
@@ -29,6 +30,8 @@ const sourceName = (f: File) => {
 const openFile = async (f: File) => {
   // A scan exported earlier (or on another device) joins the saved scans and opens as it was left.
   if (isScanFile(f.name)) return openSavedScan(await importScanFile(f));
+  // Books, subtitles and documents are text underneath: read as pages of text.
+  if (isTextFile(f.name)) return openTextDoc(f.name.replace(/\.[a-z0-9]+$/i, ''), await readTextFile(f, f.name), { key: `${f.name}|${f.size}` });
   return isPdf(f) ? openPdfFile(f, f.name.replace(/\.pdf$/i, '')) : openImage(f, sourceName(f));
 };
 
@@ -152,7 +155,7 @@ export function CaptureView() {
     };
     const onDrop = (e: DragEvent) => {
       const f = e.dataTransfer?.files?.[0];
-      if (f && (f.type.startsWith('image/') || isPdf(f) || isScanFile(f.name))) { e.preventDefault(); void openFile(f); }
+      if (f && (f.type.startsWith('image/') || isPdf(f) || isScanFile(f.name) || isTextFile(f.name))) { e.preventDefault(); void openFile(f); }
     };
     const onDragOver = (e: DragEvent) => e.preventDefault();
     window.addEventListener('paste', onPaste);
@@ -221,10 +224,10 @@ export function CaptureView() {
         >
           <CameraIcon /><span class="big-hint">hold: several pages</span>
         </button>
-        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · {SCAN_EXT}</span></button>
+        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · EPUB · DOCX · SRT · ASS · TXT · {SCAN_EXT}</span></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
-      <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},application/octet-stream,application/zip`} hidden onChange={onFile} data-testid="file-input" />
+      <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},${TEXT_EXTENSIONS.map((e) => '.' + e).join(',')},text/*,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream,application/zip`} hidden onChange={onFile} data-testid="file-input" />
 
       {multi && <MultiScan onClose={() => setMulti(false)} />}
       <SavedStrip />

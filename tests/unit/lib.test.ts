@@ -186,3 +186,16 @@ describe('words split across lines, and taps on the later part of a word', () =>
     expect(b.index).toBe(4);
   });
 });
+
+describe('text files', () => {
+  it('reads subtitle files as plain lines', async () => {
+    const { subtitleLines, paginate } = await import('../../src/lib/textFormats');
+    const srt = '1\n00:00:01,000 --> 00:00:02,500\n<i>こんにちは</i>\n\n2\n00:00:03,000 --> 00:00:04,000\nお元気ですか。\nはい。\n';
+    expect(subtitleLines(srt, 'srt')).toEqual(['こんにちは', 'お元気ですか。\nはい。']);
+    const ass = '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}今日は、いい天気\\Nですね\nComment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,note';
+    expect(subtitleLines(ass, 'ass')).toEqual(['今日は、いい天気\nですね']);
+    expect(paginate([['a', '', 'b'], ['c']])).toEqual(['a\nb', 'c']);
+    const long = Array.from({ length: 10 }, () => 'あ'.repeat(600));
+    expect(paginate([long]).length).toBeGreaterThan(1);
+  });
+});
