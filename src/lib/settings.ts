@@ -16,7 +16,23 @@ export interface DictionarySetting {
   enabled: boolean;
 }
 
+export type Language = 'ja' | 'zh';
+/** What each language keeps for itself: its dictionaries, where its cards go, and its new-words range. */
+export interface Profile {
+  dictionaries: DictionarySetting[];
+  anki: { deck: string; model: string; fields: Record<string, string>; savedFields: Record<string, Record<string, string>> };
+  review: { min: number; max: number };
+}
+
 export interface Settings {
+  /** The language being read. Switching swaps in that language's profile. */
+  language: Language;
+  /** The profiles of the languages not in use right now. */
+  profiles: Partial<Record<Language, Profile>>;
+  zh: {
+    /** Taiwan's pronunciation first where it differs from the mainland's. */
+    taiwan: boolean;
+  };
   ocr: {
     engine: 'local' | 'cloud';
     orientation: Orientation;
@@ -75,7 +91,12 @@ export interface Settings {
   };
 }
 
+export const BUILTIN_CEDICT = 'CC-CEDICT (built-in)';
+
 export const DEFAULT_SETTINGS: Settings = {
+  language: 'ja',
+  profiles: {},
+  zh: { taiwan: false },
   ocr: { engine: 'local', orientation: 'auto', detMaxSide: 1536, boxThresh: 0.5, unclipRatio: 1.5, cloudApiKey: '', autoRotate: true },
   display: { fontSize: 22, vertical: false, highlightLowConfidence: true, hardLineBreaks: false, furigana: 'ruby', theme: 'auto', highlight: '#facc15' },
   review: { min: 0, max: 0 },
@@ -158,8 +179,32 @@ export function saveSettings(s: Settings) {
 }
 
 /** Merges installed dictionary titles into the ordered settings list (new ones go last, enabled). */
-export function syncDictionaryList(list: DictionarySetting[], installed: string[]): DictionarySetting[] {
-  const all = new Set([BUILTIN_JMDICT, BUILTIN_KANJIDIC, ...installed]);
+/** The dictionaries that come with the app for a language. */
+export const builtinDictionaries = (language: Language) => (language === 'zh' ? [BUILTIN_CEDICT] : [BUILTIN_JMDICT, BUILTIN_KANJIDIC]);
+
+/**
+ * Switches to another language: the current language's dictionaries, Anki target and new-words
+ * range are put away, and the other language's are brought back (a fresh profile the first
+ * time, with the imported dictionaries switched off: they belong to the other language until
+ * the user says otherwise).
+ */
+export function switchLanguage(s: Settings, to: Language, imported: string[] = []) {
+  if (s.language === to) return;
+  s.profiles[s.language] = { dictionaries: s.dictionaries, anki: { deck: s.anki.deck, model: s.anki.model, fields: s.anki.fields, savedFields: s.anki.savedFields }, review: s.review };
+  const p: Profile = s.profiles[to] ?? {
+    dictionaries: [...builtinDictionaries(to).map((name) => ({ name, enabled: true })), ...imported.map((name) => ({ name, enabled: false }))],
+    anki: { deck: '', model: '', fields: {}, savedFields: {} },
+    review: { min: 0, max: 0 },
+  };
+  delete s.profiles[to];
+  s.dictionaries = p.dictionaries;
+  Object.assign(s.anki, p.anki);
+  s.review = p.review;
+  s.language = to;
+}
+
+export function syncDictionaryList(list: DictionarySetting[], installed: string[], language: Language = 'ja'): DictionarySetting[] {
+  const all = new Set([...builtinDictionaries(language), ...installed]);
   const out = list.filter((d) => all.has(d.name));
   for (const name of all) if (!out.some((d) => d.name === name)) out.push({ name, enabled: true });
   return out;

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { TermResult } from '../lib/lookup';
 import { fillTemplate, findDuplicates, usesApi, viewNote } from '../lib/anki';
 import type { ImageMode } from '../lib/settings';
-import { scan, settings, showToast, type Scan } from '../store';
+import { scan, settings, showToast, type Scan, textLang } from '../store';
 import { defaultImage, markerValues, mineTerm, miningContext } from '../mining';
 
 export interface MineRequest {
@@ -77,7 +77,7 @@ export function MineSheet({ req, onClose, doc }: { req: MineRequest; onClose: ()
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class="sheet" role="dialog" aria-label="Create card" data-testid="mine-sheet">
         <header class="sheet-head">
-          <h2 lang="ja">
+          <h2 lang={textLang()}>
             {r.expression}
             {r.expression !== r.reading && <span class="muted"> 【{r.reading}】</span>}
           </h2>
@@ -85,10 +85,10 @@ export function MineSheet({ req, onClose, doc }: { req: MineRequest; onClose: ()
         </header>
         <label class="field">
           <span>Sentence</span>
-          <textarea lang="ja" rows={3} value={sentence} onInput={(e) => setSentence((e.target as HTMLTextAreaElement).value)} data-testid="sentence" />
+          <textarea lang={textLang()} rows={3} value={sentence} onInput={(e) => setSentence((e.target as HTMLTextAreaElement).value)} data-testid="sentence" />
         </label>
         {values && (
-          <div class="sentence-preview" lang="ja" dangerouslySetInnerHTML={{ __html: unchanged && initial.ruby.length ? boldWithRuby(values) : values['sentence-bold'] }} />
+          <div class="sentence-preview" lang={textLang()} dangerouslySetInnerHTML={{ __html: unchanged && initial.ruby.length ? boldWithRuby(values) : values['sentence-bold'] }} />
         )}
         <label class="field">
           <span>Source</span>

@@ -613,3 +613,7 @@ select { max-width: 100%; min-width: 0; }
 /* An entry marked to be merged onto another entry's card */
 .icon-button.mine.marked { background: var(--surface); color: var(--accent); border: 2px solid var(--accent); }
 .icon-button.mine { -webkit-touch-callout: none; user-select: none; }
+
+/* Chinese text in Chinese fonts (the same characters are drawn differently for Japanese) */
+[lang='zh-Hant'] { font-family: 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif; }
+[lang='zh-Hans'] { font-family: 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; }

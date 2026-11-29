@@ -42,11 +42,17 @@ const LAPIS: Record<string, string> = {
   MiscInfo: '{document-title}',
 };
 
+/** The Chinese profile's default note type: word on the front; sentence, reading, audio and definitions on the back. */
+export const CN_MINING: Record<string, string> = {
+  Word: '{expression}', Reading: '{reading}', Sentence: '{sentence}', Glossary: '{glossary}', 'Extra Definitions': '', Picture: '{image}', Audio: '{audio}',
+};
+
 export interface KnownNoteType { name: string; fields: Record<string, string> }
 
 /** The known note type these field names belong to, if any. */
 export function knownNoteType(fieldNames: string[]): KnownNoteType | null {
   const has = (...names: string[]) => names.every((n) => fieldNames.includes(n));
+  if (has('Word', 'Reading', 'Sentence', 'Glossary', 'Extra Definitions')) return { name: 'CN mining', fields: CN_MINING };
   if (has('Key', 'Word', 'PrimaryDefinition', 'PAGraphs')) return { name: 'JP Mining Note', fields: JPMN };
   if (has('Expression', 'MainDefinition', 'ExpressionFurigana', 'IsSentenceCard')) return { name: 'Lapis', fields: LAPIS };
   return null;

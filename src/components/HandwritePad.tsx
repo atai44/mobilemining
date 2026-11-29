@@ -1,3 +1,4 @@
+import { textLang } from '../store';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { localEngine, rasterize } from '../lib/ocr/client';
 import { ensureOcrEngine } from '../scanActions';
@@ -89,7 +90,7 @@ export function HandwritePad({ onPick, onClose }: { onPick: (c: string) => void;
     <div class="handwrite" data-testid="handwrite">
       <canvas ref={ref} width={SIZE} height={SIZE} class="handwrite-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
       <div class="handwrite-side">
-        <div class="handwrite-cands" lang="ja">
+        <div class="handwrite-cands" lang={textLang()}>
           {cands.map((a) => (
             <button key={a.c} class="alt" onClick={() => onPick(a.c)} title={`${Math.round(a.p * 100)}%`} data-testid="handwrite-cand">{a.c}</button>
           ))}

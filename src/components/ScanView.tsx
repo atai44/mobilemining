@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf, textLang } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -507,11 +507,11 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
   return (
     <section class="image-reader">
       <div class="toolbar tools">
-        <Tool icon={<span class="boxed" lang="ja">定</span>} label={draw === 'area' ? 'Drag…' : 'Area'} active={draw === 'area'} onClick={() => { setSections(false); setSelArea(null); setDraw(draw === 'area' ? null : 'area'); }} title="Draw a box around text to read it as one section" testid="select-area" />
+        <Tool icon={<span class="boxed" lang={textLang()}>定</span>} label={draw === 'area' ? 'Drag…' : 'Area'} active={draw === 'area'} onClick={() => { setSections(false); setSelArea(null); setDraw(draw === 'area' ? null : 'area'); }} title="Draw a box around text to read it as one section" testid="select-area" />
         <Tool icon={<OrderIcon />} label="Order" active={sections} onClick={() => { setDraw(null); setSections(!sections); }} title="Reading order of the sections" testid="sections" />
         <Tool icon={<RotateIcon />} label="Turn" onClick={() => rotateScan()} title="Rotate 90°" testid="rotate" />
         {/* The direction the page isn't read in: tapping reads it that way */}
-        <Tool icon={<span lang="ja">{vertical ? '横' : '縦'}</span>} label={vertical ? 'Horizontal' : 'Vertical'} onClick={() => setPageDirection(vertical ? 'horizontal' : 'vertical')} title="Read the text in the other direction" testid="direction" />
+        <Tool icon={<span lang={textLang()}>{vertical ? '横' : '縦'}</span>} label={vertical ? 'Horizontal' : 'Vertical'} onClick={() => setPageDirection(vertical ? 'horizontal' : 'vertical')} title="Read the text in the other direction" testid="direction" />
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
         {s.doc && s.doc.pages > 1 && (
           <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
@@ -648,7 +648,7 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
         <button class="icon-button small" type="button" onClick={onClose} aria-label="Close">✕</button>
       </form>
       <form class="row" onSubmit={(e) => { e.preventDefault(); void find(); }}>
-        <input class="grow" type="search" lang="ja" placeholder="Find in this PDF" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} data-testid="pdf-find" />
+        <input class="grow" type="search" lang={textLang()} placeholder="Find in this PDF" value={query} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} data-testid="pdf-find" />
         <button class="button small" type="submit" disabled={busy !== null || !query.trim()}>{busy ?? 'Find'}</button>
       </form>
       {hits && (
@@ -656,7 +656,7 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
           {!hits.length && <li class="muted small">Not found (scanned pages are searched once they have been read)</li>}
           {hits.map((h) => (
             <li key={h.page}>
-              <button onClick={() => go(h.page)}><b>p.{h.page}</b> <span lang="ja">{h.before}<mark>{h.match}</mark>{h.after}</span></button>
+              <button onClick={() => go(h.page)}><b>p.{h.page}</b> <span lang={textLang()}>{h.before}<mark>{h.match}</mark>{h.after}</span></button>
             </li>
           ))}
         </ul>
@@ -861,7 +861,7 @@ function AreaBar({ id, onDone }: { id: string; onDone: () => void }) {
     <div class="section-bar" data-testid="area-bar">
       <span class="small area-summary">
         {info.section >= 0 && <b>§{info.section + 1}</b>}
-        <span class={`area-text${info.reading ? ' reading' : ''}`} lang="ja" data-testid="area-text" data-reading={info.reading ? '' : undefined}>
+        <span class={`area-text${info.reading ? ' reading' : ''}`} lang={textLang()} data-testid="area-text" data-reading={info.reading ? '' : undefined}>
           {text || (info.reading ? '…' : '∅')}
         </span>
       </span>
@@ -1007,7 +1007,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
     <section class="text-panel">
       <div class="toolbar tools">
         {onShowImage && <Tool icon={<ImageIcon />} label="Photo" onClick={onShowImage} title="Back to the photo" testid="show-image" />}
-        <Tool icon={<span lang="ja">{d.vertical ? '横' : '縦'}</span>} label={d.vertical ? 'Horizontal' : 'Vertical'} onClick={() => updateSettings((st) => (st.display.vertical = !st.display.vertical))} title="Show the text in the other direction" />
+        <Tool icon={<span lang={textLang()}>{d.vertical ? '横' : '縦'}</span>} label={d.vertical ? 'Horizontal' : 'Vertical'} onClick={() => updateSettings((st) => (st.display.vertical = !st.display.vertical))} title="Show the text in the other direction" />
         <Tool icon={<PencilIcon />} label="Edit" active={editing} onClick={() => { setDraft(s.text.join('')); setEditing(!editing); }} title="Edit the text" />
         <Tool icon={<CopyIcon />} label="Copy" disabled={empty} onClick={copy} title="Copy the text" />
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
@@ -1019,14 +1019,14 @@ function TextPanel({ highlight, onTap, onShowImage }: {
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       {editing ? (
         <div class="edit-box">
-          <textarea lang="ja" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} style={{ fontSize: `${d.fontSize}px` }} />
+          <textarea lang={textLang()} value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} style={{ fontSize: `${d.fontSize}px` }} />
           <div class="row">
             <button class="button primary" onClick={saveEdit}>Done</button>
             <button class="button" onClick={() => setEditing(false)}>Cancel</button>
           </div>
         </div>
       ) : (
-        <div ref={readerRef} class={`reader ${d.vertical && !lookupPanel.value ? 'vertical' : ''}`} lang="ja" style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} data-testid="reader">
+        <div ref={readerRef} class={`reader ${d.vertical && !lookupPanel.value ? 'vertical' : ''}`} lang={textLang()} style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} data-testid="reader">
           {empty && !s.busy && <p class="muted small placeholder">{s.error ? s.error : 'No text'}</p>}
           {empty && s.busy && <p class="muted small placeholder">Reading…</p>}
           {lines.map((ln) => (

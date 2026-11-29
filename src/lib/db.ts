@@ -21,7 +21,7 @@ export interface MinedNote {
 }
 
 const DB_NAME = 'mobilemining';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 export function openDb(): Promise<IDBDatabase> {
@@ -56,6 +56,11 @@ export function openDb(): Promise<IDBDatabase> {
         tags.createIndex('dict', 'dict');
         const media = db.createObjectStore('media', { keyPath: ['dict', 'path'] });
         media.createIndex('dict', 'dict');
+      }
+      if (ev.oldVersion < 4) {
+        // Chinese: CC-CEDICT entries, found by their traditional or simplified form
+        const z = db.createObjectStore('zterms', { keyPath: 'id' });
+        z.createIndex('keys', 'keys', { multiEntry: true });
       }
       if (ev.oldVersion < 3) {
         // Saved scans: a small record each (listed often), and their photo / PDF kept apart
@@ -99,7 +104,10 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 
 // --- Dictionary install --------------------------------------------------------------------
 
-export interface DictStatus { jmdict?: { version: string; count: number }; kanjidic?: { version: string; count: number } }
+export interface DictStatus { jmdict?: { version: string; count: number }; kanjidic?: { version: string; count: number }; cedict?: { version: string; count: number } }
+
+/** A CC-CEDICT entry: traditional and simplified forms, pinyin with tone numbers (Taiwan's where it differs), definitions. */
+export interface ZhEntry { id: number; t: string; s: string; p: string; tw?: string; d: string[]; keys: string[] }
 
 export async function dictStatus(): Promise<DictStatus> {
   return (await getMeta<DictStatus>('dicts')) ?? {};
@@ -187,9 +195,38 @@ export async function installDictionaries(base: string, onProgress: InstallProgr
   const tags = await (await fetch(base + 'dict/tags.json')).json();
   await setMeta('tags', tags);
   await setMeta('dicts', {
+    ...(await dictStatus()),
     jmdict: { version: jm.version, count: jm.entries.length },
     kanjidic: { version: kd.version, count: kd.kanji.length },
   } satisfies DictStatus);
+}
+
+/** Installs the Chinese dictionary (CC-CEDICT) from the app's files. */
+export async function installCedict(base: string, onProgress: InstallProgress): Promise<void> {
+  const db = await openDb();
+  const buf = await download(base + 'dict/cedict.json.gz', 'CC-CEDICT', onProgress);
+  onProgress('Unpacking CC-CEDICT', 0, 0);
+  const data = await readJsonGz<{ version: string; rows: [string, string, string, string[], string?][] }>(buf);
+  { const tx = db.transaction('zterms', 'readwrite'); tx.objectStore('zterms').clear(); await txDone(tx); }
+  const BATCH = 5000;
+  for (let i = 0; i < data.rows.length; i += BATCH) {
+    const tx = db.transaction('zterms', 'readwrite');
+    const store = tx.objectStore('zterms');
+    data.rows.slice(i, i + BATCH).forEach(([t, s, p, d, tw], k) => store.put({ id: i + k + 1, t, s, p, tw, d, keys: t === s ? [t] : [t, s] } satisfies ZhEntry));
+    await txDone(tx);
+    onProgress('Importing CC-CEDICT', Math.min(i + BATCH, data.rows.length), data.rows.length);
+    await yieldToUi();
+  }
+  await setMeta('dicts', { ...(await dictStatus()), cedict: { version: data.version, count: data.rows.length } } satisfies DictStatus);
+}
+
+/** CC-CEDICT entries for many forms (traditional or simplified) in one transaction. */
+export async function lookupZh(keys: string[]): Promise<Map<string, ZhEntry[]>> {
+  const db = await openDb();
+  const index = db.transaction('zterms').objectStore('zterms').index('keys');
+  const out = new Map<string, ZhEntry[]>();
+  await Promise.all(keys.map(async (k) => { const hit = (await promisify(index.getAll(k))) as ZhEntry[]; if (hit.length) out.set(k, hit); }));
+  return out;
 }
 
 // --- Lookup ----------------------------------------------------------------------------------

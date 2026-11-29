@@ -1,7 +1,8 @@
-import { settings, updateSettings, ocrState } from '../store';
+import { settings, updateSettings, ocrState, textLang } from '../store';
 import type { FuriganaMode } from '../lib/settings';
 import { Toggle } from './ui';
 import { quoteOfTheDay } from '../lib/quotes';
+import { setLanguage } from '../dictionaries';
 import { AnkiSettings } from './settings/AnkiSettings';
 import { DictionarySettings } from './settings/DictionarySettings';
 import { BackupSettings } from './settings/BackupSettings';
@@ -13,6 +14,15 @@ export function SettingsView() {
   return (
     <div class="page settings">
       <header class="page-header"><h1>Settings</h1></header>
+      <section class="card">
+        <h2>Language</h2>
+        <p class="muted small">Each language keeps its own dictionaries, Anki deck and note type.</p>
+        <div class="segmented" data-testid="language">
+          <button class={st.language === 'ja' ? 'active' : ''} onClick={() => setLanguage('ja')}>日本語</button>
+          <button class={st.language === 'zh' ? 'active' : ''} onClick={() => setLanguage('zh')}>中文</button>
+        </div>
+        {st.language === 'zh' && <Toggle label="Taiwan readings first (臺灣)" checked={st.zh.taiwan} onChange={(v) => updateSettings((s) => (s.zh.taiwan = v))} testid="zh-taiwan" />}
+      </section>
       <AnkiSettings />
 
       <section class="card">
@@ -70,7 +80,7 @@ export function SettingsView() {
             <span class="font-size" data-testid="font-size">{st.display.fontSize}px</span>
             <button class="button" onClick={() => updateSettings((s) => (s.display.fontSize = Math.min(40, s.display.fontSize + 1)))} aria-label="Larger text" data-testid="font-larger">+</button>
           </div>
-          <p class="sample-text" lang="ja" style={{ fontSize: `${st.display.fontSize}px` }} data-testid="sample-text">
+          <p class="sample-text" lang={textLang()} style={{ fontSize: `${st.display.fontSize}px` }} data-testid="sample-text">
             {quote.text}
             <span class="sample-source">{quote.author}『{quote.work}』</span>
           </p>

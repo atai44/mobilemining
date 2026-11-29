@@ -1,8 +1,9 @@
 // Creating cards from a lookup: sentence context (with photo furigana), marker values,
 // image, and sending according to the configured Anki method.
 import { extractSentence, type TermResult } from './lib/lookup';
-import { ankiMobileUrl, buildMarkerValues, mergeMarkerValues, client, createMobileMiningModel, isAndroid, MM_FIELDS, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
+import { ankiMobileUrl, buildMarkerValues, mergeMarkerValues, CN_MODEL, createChineseModel, client, createMobileMiningModel, isAndroid, MM_FIELDS, sendToAnkiConnect, shareToAnkiDroid, usesApi, type SendResult } from './lib/anki';
 import { AnkiDroidClient } from './lib/native';
+import { CN_MINING } from './lib/noteTypes';
 import { saveNote, tagDescriptions, type MinedNote } from './lib/db';
 import type { ImageMode } from './lib/settings';
 import { cropImage } from './scanActions';
@@ -65,15 +66,18 @@ export async function ensureAnkiSetup(): Promise<void> {
     const ok = await c.version().then(() => true, () => false);
     if (!ok && (await c.requestPermission()).permission !== 'granted') throw new Error('AnkiDroid did not allow access');
   }
+  // Chinese goes to its own deck and note type ("CN mining").
+  const zh = settings.value.language === 'zh';
   let deck = a.deck, model = a.model;
   if (!deck) {
-    if (!(await c.deckNames()).includes(DEFAULT_DECK)) await c.createDeck(DEFAULT_DECK);
-    deck = DEFAULT_DECK;
+    const name = zh ? CN_MODEL : DEFAULT_DECK;
+    if (!(await c.deckNames()).includes(name)) await c.createDeck(name);
+    deck = name;
   }
-  if (!model) model = await createMobileMiningModel(settings.value);
+  if (!model) model = zh ? await createChineseModel(settings.value) : await createMobileMiningModel(settings.value);
   updateSettings((s) => {
     s.anki.deck = deck;
-    if (!s.anki.model) { s.anki.model = model; s.anki.fields = { ...MM_FIELDS }; }
+    if (!s.anki.model) { s.anki.model = model; s.anki.fields = zh ? { ...CN_MINING } : { ...MM_FIELDS }; }
   });
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { saveFile } from '../lib/native';
 import { exportSavedScan, openSavedScan, removeSavedScan, saveCurrentScan, SCAN_EXT } from '../scanActions';
-import { savedOpen, savedScans, refreshSavedScans, scan, showToast } from '../store';
+import { savedOpen, savedScans, refreshSavedScans, scan, showToast, textLang } from '../store';
 
 export const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
 
@@ -56,7 +56,7 @@ export function SavedScans({ inline }: { inline?: boolean }) {
       <ul class="saved-list">
         {list.map((x) => (
           <li key={x.id} class={cur?.ref === x.id ? 'current' : ''}>
-            {x.thumb ? <img src={x.thumb} alt="" class="saved-thumb" /> : <span class="saved-thumb text" lang="ja">{(x.text ?? '').slice(0, 8)}</span>}
+            {x.thumb ? <img src={x.thumb} alt="" class="saved-thumb" /> : <span class="saved-thumb text" lang={textLang()}>{(x.text ?? '').slice(0, 8)}</span>}
             <div class="saved-body">
               <div class="saved-name">{x.name}</div>
               <div class="muted small">
@@ -115,7 +115,7 @@ export function SavedStrip() {
               onContextMenu={(e) => { e.preventDefault(); cancel(); press.current.fired = true; setMenu(x.id); }}
               onClick={() => { if (press.current.fired) { press.current.fired = false; return; } void open(x.id); }}
             >
-              {x.thumb ? <img src={x.thumb} alt="" draggable={false} /> : <span class="thumb" lang="ja">{(x.text ?? '').slice(0, 2)}</span>}
+              {x.thumb ? <img src={x.thumb} alt="" draggable={false} /> : <span class="thumb" lang={textLang()}>{(x.text ?? '').slice(0, 2)}</span>}
               <span class="name">{x.name}</span>
               <span class="muted small">{busy === x.id ? '…' : x.pageCount > 1 ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
             </button>

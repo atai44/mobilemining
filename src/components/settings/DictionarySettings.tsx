@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { dictErrors, dictProgress, dicts, refreshDicts, settings, showToast, updateSettings } from '../../store';
-import { BUILTIN_JMDICT, BUILTIN_KANJIDIC } from '../../lib/settings';
+import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC } from '../../lib/settings';
 import { deleteDictionary, importYomitanDictionary } from '../../lib/yomitan/importer';
 import { installedDictionaries, installStarterDictionaries, refreshDictionaries } from '../../dictionaries';
 
@@ -68,8 +68,8 @@ export function DictionarySettings() {
       <ul class="dict-list">
         {list.map((d, i) => {
           const rec = installed.get(d.name);
-          const isBuiltin = d.name === BUILTIN_JMDICT || d.name === BUILTIN_KANJIDIC;
-          const builtinInfo = d.name === BUILTIN_JMDICT ? builtin.jmdict : d.name === BUILTIN_KANJIDIC ? builtin.kanjidic : undefined;
+          const isBuiltin = d.name === BUILTIN_JMDICT || d.name === BUILTIN_KANJIDIC || d.name === BUILTIN_CEDICT;
+          const builtinInfo = d.name === BUILTIN_JMDICT ? builtin.jmdict : d.name === BUILTIN_KANJIDIC ? builtin.kanjidic : d.name === BUILTIN_CEDICT ? builtin.cedict : undefined;
           const missing = isBuiltin && !builtinInfo;
           return (
             <li key={d.name} class={`dict-row ${d.enabled ? '' : 'disabled'}`}>
@@ -81,7 +81,7 @@ export function DictionarySettings() {
                     ? [rec.revision, ...rec.kinds.map((k) => KIND_LABEL[k] ?? k), rec.counts.terms ? `${rec.counts.terms.toLocaleString()} terms` : '', rec.counts.media ? `${rec.counts.media} images` : '']
                         .filter(Boolean).join(' · ')
                     : builtinInfo
-                      ? `${builtinInfo.version} · ${builtinInfo.count.toLocaleString()} ${d.name === BUILTIN_JMDICT ? 'entries' : 'kanji'}`
+                      ? `${builtinInfo.version} · ${builtinInfo.count.toLocaleString()} ${d.name === BUILTIN_KANJIDIC ? 'kanji' : 'entries'}`
                       : missing ? 'not installed' : ''}
                 </div>
               </div>

@@ -216,3 +216,35 @@ describe('merging two results into one card', () => {
     expect(m['glossary-plain']).toBe('spicy\n辛い【つらい】\npainful');
   });
 });
+
+describe('Chinese', () => {
+  it('writes pinyin with tone marks', async () => {
+    const { pinyin } = await import('../../src/lib/zh');
+    expect(pinyin('pin3 zhi4')).toBe('pǐnzhì');
+    expect(pinyin('gu3 ci2')).toBe('gǔcí');
+    expect(pinyin('jie3 jie5')).toBe('jiějie');
+    expect(pinyin('yi1 lu:4')).toBe('yīlǜ');
+    expect(pinyin('xia4hai2')).toBe('xiàhái');
+    expect(pinyin('liu2 shui3')).toBe('liúshuǐ');
+    expect(pinyin('Zhong1 guo2')).toBe('Zhōngguó');
+    expect(pinyin('dou4 fu5')).toBe('dòufu');
+  });
+  it('finds the longest word, in the form it was read in, with Taiwan readings first when asked', async () => {
+    const { findTermsZh, BUILTIN_CEDICT } = await import('../../src/lib/zh');
+    const rows = [
+      { id: 1, t: '圖書館', s: '图书馆', p: 'tu2 shu1 guan3', d: ['library'], keys: ['圖書館', '图书馆'] },
+      { id: 2, t: '圖書', s: '图书', p: 'tu2 shu1', d: ['books'], keys: ['圖書', '图书'] },
+      { id: 3, t: '下頦', s: '下颏', p: 'xia4 ke1', tw: 'xia4hai2', d: ['chin', 'Taiwan pr. [xia4hai2]'], keys: ['下頦', '下颏'] },
+    ];
+    const builtinZh = async (keys: string[]) => new Map(keys.map((k) => [k, rows.filter((r) => r.keys.includes(k))] as const).filter(([, v]) => v.length));
+    const simp = await findTermsZh(Array.from('图书馆在哪里'), 0, { builtinZh });
+    expect(simp.map((r) => [r.expression, r.reading, r.length])).toEqual([['图书馆', 'túshūguǎn', 3], ['图书', 'túshū', 2]]);
+    expect(simp[0].alternates).toEqual(['圖書館']);
+    expect(simp[0].definitions[0]).toMatchObject({ dict: BUILTIN_CEDICT, glossary: ['library'] });
+    const trad = await findTermsZh(Array.from('圖書館'), 0, { builtinZh });
+    expect(trad[0].expression).toBe('圖書館');
+    const tw = await findTermsZh(Array.from('下頦'), 0, { builtinZh, taiwan: true });
+    expect(tw[0].reading).toBe('xiàhái (CH: xiàkē)');
+    expect(tw[0].definitions[0].glossary).toEqual(['chin']);
+  });
+});

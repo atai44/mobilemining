@@ -85,6 +85,9 @@ effect(() => {
   root.style.setProperty('--hl', `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0.45)`);
 });
 
+/** The language tag for text being read: fonts differ between Japanese and Chinese (and between the two Chinese scripts). */
+export const textLang = () => (settings.value.language === 'zh' ? (settings.value.zh.taiwan ? 'zh-Hant' : 'zh-Hans') : 'ja');
+
 export function updateSettings(fn: (s: Settings) => void) {
   const next = structuredClone(settings.value);
   fn(next);

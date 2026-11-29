@@ -9,6 +9,7 @@
 //   KRADFILE-u       -> public/dict/kanji-parts.json (components and stroke counts, for pattern search)
 //                    -> public/dict/headwords.txt    (every headword and reading, commonest first)
 //                    -> public/dict/english.txt      (definitions as text, for searching in English)
+//   CC-CEDICT        -> public/dict/cedict.json.gz   (Chinese: traditional, simplified, pinyin, definitions)
 //
 // Sources are the official EDRDG files and Kanjium's pitch accent list (all CC BY-SA 4.0).
 // They are cached in .cache/.
@@ -27,6 +28,8 @@ const SOURCES = {
   kanjidic: { url: 'https://www.edrdg.org/kanjidic/kanjidic2.xml.gz', file: 'kanjidic2.xml.gz' },
   // Frequency ranks from jiten.moe's media corpus (CC BY-SA 4.0)
   freq: { url: 'https://api.jiten.moe/api/frequency-list/download', file: 'jiten-frequency.zip' },
+  // CC-CEDICT (MDBG), CC BY-SA 4.0: the Chinese profile's built-in dictionary
+  cedict: { url: 'https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz', file: 'cedict.txt.gz' },
   krad: { url: 'http://ftp.edrdg.org/pub/Nihongo/kradfile-u.gz', file: 'kradfile-u.gz' },
   pitch: { url: 'https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt', file: 'kanjium-accents.txt' },
 };
@@ -236,6 +239,26 @@ async function buildEnglish(entries) {
   return { file: 'english.txt', size: Buffer.byteLength(text), count: lines.length };
 }
 
+/**
+ * CC-CEDICT as rows of [traditional, simplified, pinyin, definitions, Taiwan pinyin?] (pinyin
+ * with tone numbers, as in the source; the app writes the tone marks).
+ */
+async function buildCedict() {
+  const rows = [];
+  for (const line of gunzipSync(await readFile(await download(SOURCES.cedict))).toString('utf8').split('\n')) {
+    const m = /^(\S+) (\S+) \[([^\]]*)\] \/(.*)\/\s*$/.exec(line);
+    if (!m) continue;
+    const defs = m[4].split('/').filter(Boolean);
+    const tw = /Taiwan pr\. \[([^\]]+)\]/.exec(m[4])?.[1];
+    rows.push(tw ? [m[1], m[2], m[3], defs, tw] : [m[1], m[2], m[3], defs]);
+  }
+  if (rows.length < 50000) throw new Error(`only ${rows.length} entries`);
+  const gz = gzipSync(JSON.stringify({ format: 1, title: 'CC-CEDICT', version: new Date().toISOString().slice(0, 10), rows }), { level: 9 });
+  await writeFile(join(outDir, 'cedict.json.gz'), gz);
+  console.log(`CC-CEDICT: ${rows.length} entries, cedict.json.gz (${(gz.length / 1e6).toFixed(1)} MB)`);
+  return { file: 'cedict.json.gz', size: gz.length, count: rows.length };
+}
+
 /** Every headword and reading in JMdict, one per line, the commonest entries first. */
 async function buildHeadwords(entries) {
   const rank = (e) => Math.min(...[...e.k, ...e.r].map((f) => f.p ?? 1000)) - ([...e.k, ...e.r].some((f) => f.c) ? 2000 : 0);
@@ -318,11 +341,12 @@ await writeFile(join(outDir, 'tags.json'), JSON.stringify(tags));
 const parts = await buildParts(kanji).catch((e) => { console.warn(`No kanji parts: ${e.message}`); return null; });
 const headwords = await buildHeadwords(entries);
 const english = await buildEnglish(entries);
+const cedict = await buildCedict().catch((e) => { console.warn(`No CC-CEDICT: ${e.message}`); return null; });
 const freq = await buildFreq(version).catch((e) => { console.warn(`No frequency dictionary: ${e.message}`); return null; });
 const pitch = await buildPitch(version).catch((e) => { console.warn(`No pitch dictionary: ${e.message}`); return null; });
 await writeFile(
   join(outDir, 'manifest.json'),
-  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(freq ? { freq } : {}), ...(parts ? { parts } : {}), headwords, english } }, null, 1),
+  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(freq ? { freq } : {}), ...(parts ? { parts } : {}), headwords, english, ...(cedict ? { cedict } : {}) } }, null, 1),
 );
 console.log(`Wrote jmdict.json.gz (${(jm.length / 1e6).toFixed(1)} MB), kanjidic.json.gz (${(kd.length / 1e6).toFixed(1)} MB)`);
 

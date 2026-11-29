@@ -486,7 +486,7 @@ export async function sendToAnkiConnect(settings: Settings, note: MinedNote, for
 
   const audioFields = usesMarker(a.fields, 'audio');
   const audio = a.audio && audioFields.length && values.expression
-    ? [{ url: audioUrl(values.expression, values.reading), filename: `mobilemining_${values.reading}_${values.expression}.mp3`, skipHash: JPOD_MISSING_AUDIO_MD5, fields: audioFields }]
+    ? settings.language !== 'ja' ? undefined : [{ url: audioUrl(values.expression, values.reading), filename: `mobilemining_${values.reading}_${values.expression}.mp3`, skipHash: JPOD_MISSING_AUDIO_MD5, fields: audioFields }]
     : undefined;
 
   const behavior = force ?? a.duplicateBehavior;
@@ -567,6 +567,28 @@ export async function createMobileMiningModel(settings: Settings): Promise<strin
     });
   }
   return MM_MODEL;
+}
+
+import { CN_MINING } from './noteTypes';
+export const CN_MODEL = 'CN mining';
+const CN_BLOCK = (f: string) => `<div style='font-family: "Arial"; font-size: 20px;'>{{${f}}}</div>`;
+/** Creates the Chinese note type (word → sentence, reading, audio, definitions) when it isn't there yet. */
+export async function createChineseModel(settings: Settings): Promise<string> {
+  const c = client(settings);
+  if (!(await c.modelNames()).includes(CN_MODEL)) {
+    await c.createModel({
+      modelName: CN_MODEL,
+      inOrderFields: Object.keys(CN_MINING),
+      css: '.card {\n    font-family: arial;\n    font-size: 25px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n',
+      isCloze: false,
+      cardTemplates: [{
+        Name: 'Card 1',
+        Front: '{{Word}}',
+        Back: `{{FrontSide}}\n\n${CN_BLOCK('Sentence')}\n\n<hr id=answer>\n\n{{Reading}}\n\n{{Audio}}\n\n\n${CN_BLOCK('Glossary')}\n\n${CN_BLOCK('Extra Definitions')}\n\n${CN_BLOCK('Picture')}`,
+      }],
+    });
+  }
+  return CN_MODEL;
 }
 
 // --- AnkiMobile (iOS) -------------------------------------------------------------------------

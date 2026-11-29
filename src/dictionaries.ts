@@ -1,10 +1,11 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { entriesById, getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
+import { entriesById, getMeta, installCedict, installDictionaries, lookupKeys, lookupZh, openDb, setMeta, type InstallProgress } from './lib/db';
 import { dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
-import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
+import { BUILTIN_CEDICT, BUILTIN_JMDICT, switchLanguage, syncDictionaryList, type Language } from './lib/settings';
+import { findTermsZh } from './lib/zh';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
 import { compilePattern, parseKanjiParts, searchHeadwords, type KanjiParts } from './lib/pattern';
@@ -16,7 +17,7 @@ export async function refreshDictionaries() {
   invalidateDictionaryCache();
   const list = await cachedDictionaries();
   installedDictionaries.value = list;
-  const synced = syncDictionaryList(settings.value.dictionaries, list.map((d) => d.title));
+  const synced = syncDictionaryList(settings.value.dictionaries, list.map((d) => d.title), settings.value.language);
   if (JSON.stringify(synced) !== JSON.stringify(settings.value.dictionaries)) updateSettings((s) => (s.dictionaries = synced));
   await applyDictionaryStyles();
 }
@@ -38,15 +39,22 @@ export function occurrenceFreqDicts(): Set<string> {
 export async function lookupAt(text: string[], index: number): Promise<TermResult[]> {
   const enabled = enabledDictionaries();
   const imported = new Set(installedDictionaries.value.map((d) => d.title).filter((t) => enabled.has(t)));
-  const order = settings.value.dictionaries.map((d) => (d.name === BUILTIN_JMDICT ? BUILTIN_DICT : d.name));
-  return findTerms(text, index, {
-    builtin: enabled.has(BUILTIN_JMDICT) ? lookupKeys : null,
-    yomitan: imported.size ? (keys) => lookupYTerms(keys, imported) : undefined,
-    meta: imported.size ? (exprs) => lookupTermMeta(exprs, imported) : undefined,
-    dictOrder: order,
+  const common = {
+    yomitan: imported.size ? (keys: string[]) => lookupYTerms(keys, imported) : undefined,
+    meta: imported.size ? (exprs: string[]) => lookupTermMeta(exprs, imported) : undefined,
     occurrenceFreqDicts: occurrenceFreqDicts(),
     crossLineBreaks: !settings.value.display.hardLineBreaks,
-  });
+  };
+  if (settings.value.language === 'zh') {
+    return findTermsZh(text, index, { ...common, builtinZh: enabled.has(BUILTIN_CEDICT) ? lookupZh : null, dictOrder: settings.value.dictionaries.map((d) => d.name), taiwan: settings.value.zh.taiwan });
+  }
+  const order = settings.value.dictionaries.map((d) => (d.name === BUILTIN_JMDICT ? BUILTIN_DICT : d.name));
+  return findTerms(text, index, { ...common, builtin: enabled.has(BUILTIN_JMDICT) ? lookupKeys : null, dictOrder: order });
+}
+
+/** Switches the language being read, bringing its own dictionaries and Anki target with it. */
+export function setLanguage(to: Language) {
+  updateSettings((s) => switchLanguage(s, to, installedDictionaries.value.map((d) => d.title)));
 }
 
 const BASE = new URL(import.meta.env.BASE_URL, location.href).href;
@@ -61,6 +69,10 @@ const EXTRAS = [
  * pitch accent and frequency dictionaries.
  */
 export async function installStarterDictionaries(onProgress: InstallProgress): Promise<void> {
+  if (settings.value.language === 'zh') {
+    if (!dicts.value?.cedict) { await installCedict(BASE, onProgress); await refreshDicts(); }
+    return;
+  }
   if (!dicts.value?.jmdict) {
     await installDictionaries(BASE, onProgress);
     await refreshDicts();

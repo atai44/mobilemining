@@ -13,7 +13,7 @@ import { pitchHtml, downstepPosition } from '../lib/pitch';
 import { BUILTIN_KANJIDIC } from '../lib/settings';
 import { enabledDictionaries, lookupAt } from '../dictionaries';
 import { markerValues, miningContext, quickMine } from '../mining';
-import { scan, settings, showToast, type Scan } from '../store';
+import { scan, settings, showToast, type Scan, textLang } from '../store';
 import { correctChar } from '../scanActions';
 
 interface Props {
@@ -166,17 +166,17 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
       {(nested || docked) && (
         <div class="popup-nav">
           {nested && <button class="button small" onClick={() => setStack(stack.slice(0, -1))}>← Back</button>}
-          <span class="muted small grow" lang="ja">{nested ? stack[stack.length - 1].query : results[0] ? `${results[0].source}` : tapped}</span>
+          <span class="muted small grow" lang={textLang()}>{nested ? stack[stack.length - 1].query : results[0] ? `${results[0].source}` : tapped}</span>
           {docked && <button class="icon-button small" onClick={onClose} aria-label="Close dictionary" data-testid="close-panel">✕</button>}
         </div>
       )}
       {!nested && meta && s.canvas ? (
         <div class="ocr-alts">
-          <span class="muted small" data-testid="ocr-status"><b lang="ja">{tapped}</b> {meta.fixed === 'user' ? 'selected' : meta.fixed === 'furigana' ? 'furigana' : `${Math.round(meta.p * 100)}%`}</span>
+          <span class="muted small" data-testid="ocr-status"><b lang={textLang()}>{tapped}</b> {meta.fixed === 'user' ? 'selected' : meta.fixed === 'furigana' ? 'furigana' : `${Math.round(meta.p * 100)}%`}</span>
           {/* What else it might be, likeliest first, then the kana's other forms; scrolls sideways */}
           <div class="alt-scroll" data-testid="alt-scroll">
             {candidates.map((a) => (
-              <button key={a.c} class={`alt${a.p === undefined ? ' variant' : ''}`} lang="ja" onClick={() => replaceChar(a.c)} title={a.p === undefined ? undefined : `${Math.round(a.p * 100)}%`}>
+              <button key={a.c} class={`alt${a.p === undefined ? ' variant' : ''}`} lang={textLang()} onClick={() => replaceChar(a.c)} title={a.p === undefined ? undefined : `${Math.round(a.p * 100)}%`}>
                 {a.c}
               </button>
             ))}
@@ -187,7 +187,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
       ) : null}
       {!nested && typing && meta && (
         <form class="type-char" onSubmit={(e) => { e.preventDefault(); const v = Array.from(typed.trim().normalize('NFC')); if (v.length) { setTyping(false); setTyped(''); replaceChar(v.join('')); } }}>
-          <input lang="ja" autoFocus value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} aria-label="Replacement" data-testid="type-input" />
+          <input lang={textLang()} autoFocus value={typed} onInput={(e) => setTyped((e.target as HTMLInputElement).value)} aria-label="Replacement" data-testid="type-input" />
           <button class="button primary" type="submit" disabled={!typed.trim()}>OK</button>
         </form>
       )}
@@ -231,15 +231,25 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
   const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
   const endHold = () => { if (hold.current.timer) clearTimeout(hold.current.timer); hold.current.timer = null; };
   const st = settings.value;
-  const url = audioUrl(r.expression, r.reading);
+  // Japanese has recordings to fetch; Chinese is spoken by the device's own voice.
+  const zh = st.language === 'zh';
+  const url = zh ? '' : audioUrl(r.expression, r.reading);
   const [audio, setAudio] = useState<AudioStatus>('checking');
   useEffect(() => {
+    if (zh) { setAudio(typeof speechSynthesis === 'undefined' ? 'missing' : 'ok'); return; }
     let live = true;
     const c = checkAudio(url);
     setAudio(c.status);
     c.ready.then((s) => live && setAudio(s));
     return () => { live = false; };
-  }, [url]);
+  }, [url, zh]);
+  const play = () => {
+    if (!zh) { playAudio(url); return; }
+    const u = new SpeechSynthesisUtterance(r.expression);
+    u.lang = st.zh.taiwan ? 'zh-TW' : 'zh-CN';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  };
   const segs = furiganaSegments(r.expression, r.reading);
   const isAnki = usesApi(st);
   const dupe = isAnki && (anki?.dupes.length ?? 0) > 0;
@@ -256,7 +266,7 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
     <article class="entry">
       <header class="entry-head">
         <div>
-          <h3 class="headword" lang="ja">
+          <h3 class="headword" lang={textLang()}>
             {segs.map((sg, i) =>
               sg.r ? (
                 <ruby key={i}>
@@ -269,7 +279,7 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
             )}
           </h3>
           {r.pitches.length > 0 && (
-            <div class="pitches" lang="ja">
+            <div class="pitches" lang={textLang()}>
               {dedupePitches(r).map((p, i) => (
                 <span key={i} class="pitch-item" title={p.dict}>
                   <span dangerouslySetInnerHTML={{ __html: pitchHtml(p.reading, p.info) }} />
@@ -280,7 +290,7 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
           )}
         </div>
         <div class="entry-actions">
-          <button class={`icon-button audio ${audio}`} onClick={() => playAudio(url)} disabled={audio === 'missing'} title={audio === 'missing' ? 'No audio' : 'Play audio'} aria-label="Play audio" data-testid="audio-button">🔊</button>
+          <button class={`icon-button audio ${audio}`} onClick={play} disabled={audio === 'missing'} title={audio === 'missing' ? 'No audio' : 'Play audio'} aria-label="Play audio" data-testid="audio-button"><SpeakerIcon /></button>
           {canMine && viewId !== undefined && isAnki && (
             <button class="icon-button" onClick={() => onView(viewId)} title="View note" aria-label="View note" data-testid="view-note"><CardIcon /></button>
           )}
@@ -310,7 +320,7 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
           <span key={f.dict} class="tag freq" title={f.dict}><b>{shortName(f.dict)}</b> {f.display}</span>
         ))}
         {r.reasons.length > 0 && <span class="reasons">« {r.reasons.join(' › ')}</span>}
-        {r.alternates.length > 0 && <span class="alts" lang="ja">{r.alternates.slice(0, 4).join('・')}</span>}
+        {r.alternates.length > 0 && <span class="alts" lang={textLang()}>{r.alternates.slice(0, 4).join('・')}</span>}
       </div>
       {byDict.map(({ dict, defs }) => (
         <section key={dict} class="dict-block" data-dictionary={dict}>
@@ -392,14 +402,14 @@ function KanjiCard({ c, onBack }: { c: string; onBack: () => void }) {
     <div class="kanji-card">
       <button class="button small" onClick={onBack}>← Back</button>
       <div class="kanji-main">
-        <div class="kanji-big" lang="ja">{c}</div>
+        <div class="kanji-big" lang={textLang()}>{c}</div>
         <div>
           {k ? (
             <>
               <p class="kanji-meaning">{k.m.join(', ')}</p>
-              {k.on.length > 0 && <p><span class="muted">On</span> <span lang="ja">{k.on.join('、')}</span></p>}
-              {k.kun.length > 0 && <p><span class="muted">Kun</span> <span lang="ja">{k.kun.join('、')}</span></p>}
-              {k.na?.length ? <p><span class="muted">Nanori</span> <span lang="ja">{k.na.join('、')}</span></p> : null}
+              {k.on.length > 0 && <p><span class="muted">On</span> <span lang={textLang()}>{k.on.join('、')}</span></p>}
+              {k.kun.length > 0 && <p><span class="muted">Kun</span> <span lang={textLang()}>{k.kun.join('、')}</span></p>}
+              {k.na?.length ? <p><span class="muted">Nanori</span> <span lang={textLang()}>{k.na.join('、')}</span></p> : null}
             </>
           ) : k === null && !yk.kanji.length ? (
             <p class="muted">Not found</p>
@@ -410,8 +420,8 @@ function KanjiCard({ c, onBack }: { c: string; onBack: () => void }) {
         <div key={i} class="ykanji" data-dictionary={y.dict}>
           <div class="dict-name">{y.dict}</div>
           <p class="kanji-meaning">{y.meanings.join(', ')}</p>
-          {y.onyomi.length > 0 && <p><span class="muted">On</span> <span lang="ja">{y.onyomi.join('、')}</span></p>}
-          {y.kunyomi.length > 0 && <p><span class="muted">Kun</span> <span lang="ja">{y.kunyomi.join('、')}</span></p>}
+          {y.onyomi.length > 0 && <p><span class="muted">On</span> <span lang={textLang()}>{y.onyomi.join('、')}</span></p>}
+          {y.kunyomi.length > 0 && <p><span class="muted">Kun</span> <span lang={textLang()}>{y.kunyomi.join('、')}</span></p>}
         </div>
       ))}
       <p class="muted small">

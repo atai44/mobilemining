@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
+import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan, textLang } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
 import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
@@ -42,6 +42,12 @@ const toKatakana = (h: string) => h.replace(/[\u3041-\u3096]/g, (c) => String.fr
 async function search(query: string, english = false): Promise<{ doc: Scan; results: TermResult[]; whole: boolean; english?: boolean }> {
   const text = query.trim();
   const latin = !JA.test(text) && /[a-z]/i.test(text);
+  if (settings.value.language === 'zh') {
+    const doc = textDoc(text);
+    const results = await lookupAt(doc.text, 0);
+    const span = results[0] ? results[0].span ?? results[0].length : 0;
+    return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+  }
   if (!english) {
     // Japanese as typed, or romaji read as hiragana and then katakana.
     const kana = romajiToHiragana(text);
@@ -178,7 +184,7 @@ export function CaptureView() {
 
       <form class="search-row" onSubmit={(e) => { e.preventDefault(); void openOrSearch(query); }}>
         <input
-          ref={inputRef} type="search" lang="ja" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
+          ref={inputRef} type="search" lang={textLang()} enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
           placeholder="Search" aria-label="Search the dictionary" value={query}
           onInput={(e) => { setAsEnglish(false); setQuery((e.target as HTMLInputElement).value); }}
           onPaste={(e) => {
@@ -194,7 +200,7 @@ export function CaptureView() {
       {listed && (
         <div class="pattern-results" data-testid="pattern-results" data-q={listed.query}>
           {listed.error ? <p class="error small">{listed.error}</p> : <p class="muted small">{listed.matches.length ? `${listed.matches.length}${listed.more ? '+' : ''} words` : 'No match'}</p>}
-          <div class="pattern-words" lang="ja">
+          <div class="pattern-words" lang={textLang()}>
             {listed.matches.map((w) => <button key={w} class="pattern-word" onClick={() => { setFromPattern(listed.query); setQuery(w); }}>{w}</button>)}
           </div>
         </div>
@@ -245,7 +251,8 @@ function DictionaryCard() {
   const setProgress = (p: typeof dictProgress.value) => (dictProgress.value = p);
   const [error, setError] = useState<string | null>(null);
   const d = dicts.value;
-  const installed = !!d?.jmdict;
+  const zh = settings.value.language === 'zh';
+  const installed = zh ? !!d?.cedict : !!d?.jmdict;
 
   const install = async () => {
     setError(null);
@@ -262,13 +269,13 @@ function DictionaryCard() {
 
   // Nothing to set up by hand: the dictionary installs itself on first run (in the Android app
   // its files are inside the APK; in a browser they are downloaded, unless it is saving data).
-  useEffect(() => { if ((isNative() || !saveData()) && d !== null && !installed && !progress && !error) install(); }, [d === null, installed]);
+  useEffect(() => { if ((isNative() || !saveData()) && d !== null && !installed && !progress && !error) install(); }, [d === null, installed, zh, progress === null]);
 
   if (d === null || (installed && !progress)) return null;
   return (
     <div class="card notice">
       <h2>Dictionary</h2>
-      {!installed && !progress && <p class="muted small">JMdict + KANJIDIC2 · 10 MB · offline</p>}
+      {!installed && !progress && <p class="muted small">{zh ? 'CC-CEDICT · 4 MB · offline' : 'JMdict + KANJIDIC2 · 10 MB · offline'}</p>}
       {progress ? (
         <div>
           <div class="progress-label">

@@ -4,7 +4,7 @@ import { client, MM_FIELDS, notesToTsv, sendToAnkiConnect, usesApi, viewNote } f
 import { saveFile } from '../lib/native';
 import { ensureAnkiSetup } from '../mining';
 import { CardIcon, TrashIcon } from './icons';
-import { refreshSavedScans, savedScans, settings, showToast } from '../store';
+import { refreshSavedScans, savedScans, settings, showToast, textLang } from '../store';
 import { openSavedScan } from '../scanActions';
 
 export function NotesView() {
@@ -127,11 +127,11 @@ function NoteItem({ n, canSend, onSend, onDelete, onView, onScan }: { n: MinedNo
     <li class="note">
       {url && <img src={url} alt="" class="note-thumb" />}
       <div class="note-body">
-        <div class="note-word" lang="ja">
+        <div class="note-word" lang={textLang()}>
           <span dangerouslySetInnerHTML={{ __html: n.fields.furigana ?? n.fields['furigana-html'] ?? n.fields.expression }} />
           <span class={`badge ${n.status === 'added' ? 'ok' : n.status === 'error' ? 'err' : ''}`}>{n.status === 'added' ? 'in Anki' : n.status === 'error' ? 'failed' : 'saved'}</span>
         </div>
-        <div class="note-sentence" lang="ja" dangerouslySetInnerHTML={{ __html: n.fields['sentence-bold'] ?? n.fields.sentence }} />
+        <div class="note-sentence" lang={textLang()} dangerouslySetInnerHTML={{ __html: n.fields['sentence-bold'] ?? n.fields.sentence }} />
         <div class="muted small">{(n.fields['glossary-plain-no-dictionary'] ?? n.fields['glossary-brief'] ?? '').split('\n')[0].replace(/<[^>]+>/g, ' ').slice(0, 140)}</div>
         {n.error && <div class="error small">{n.error}</div>}
         <div class="row">
