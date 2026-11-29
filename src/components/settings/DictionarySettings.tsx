@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { dictErrors, dictProgress, dicts, refreshDicts, settings, showToast, updateSettings } from '../../store';
 import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC } from '../../lib/settings';
 import { deleteDictionary, importYomitanDictionary } from '../../lib/yomitan/importer';
-import { installedDictionaries, installStarterDictionaries, refreshDictionaries } from '../../dictionaries';
+import { installedDictionaries, installStarterDictionaries, refreshDictionaries, removeBuiltinDictionary } from '../../dictionaries';
 
 
 const KIND_LABEL: Record<string, string> = { terms: 'terms', freq: 'frequency', pitch: 'pitch accent', ipa: 'IPA', kanji: 'kanji', 'kanji-freq': 'kanji frequency' };
@@ -19,6 +19,8 @@ export function DictionarySettings() {
   const builtin = dicts.value ?? {};
   const installed = new Map(installedDictionaries.value.map((d) => [d.title, d]));
   const list = settings.value.dictionaries;
+  const hasOwn = installedDictionaries.value.some((x) => x.counts.terms > 0);
+  const zh = settings.value.language === 'zh';
 
   const importFiles = async (files: File[]) => {
     setErrors([]);
@@ -89,6 +91,10 @@ export function DictionarySettings() {
                 <button class="icon-button small" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">↑</button>
                 <button class="icon-button small" onClick={() => move(i, 1)} disabled={i === list.length - 1} aria-label="Move down">↓</button>
                 {rec && <button class="icon-button small danger" onClick={() => remove(d.name)} aria-label={`Delete ${d.name}`}>✕</button>}
+                {/* A built-in dictionary can go once another dictionary can answer lookups in its place */}
+                {isBuiltin && builtinInfo && hasOwn && (
+                  <button class="icon-button small danger" onClick={() => confirm(`Remove “${d.name}” from this device? It can be installed again below.`) && removeBuiltinDictionary(d.name)} aria-label={`Remove ${d.name}`} data-testid="remove-builtin">✕</button>
+                )}
               </div>
             </li>
           );
@@ -102,7 +108,7 @@ export function DictionarySettings() {
       ) : (
         <div class="row wrap">
           <button class="button primary" onClick={() => fileRef.current?.click()} data-testid="import-dict">Import .zip</button>
-          <button class="button" onClick={installBuiltin}>{builtin.jmdict ? 'Update JMdict' : 'Install JMdict'}</button>
+          <button class="button" onClick={installBuiltin}>{zh ? (builtin.cedict ? 'Reinstall CC-CEDICT' : 'Install CC-CEDICT') : builtin.jmdict ? 'Update JMdict' : 'Install JMdict'}</button>
         </div>
       )}
       <input

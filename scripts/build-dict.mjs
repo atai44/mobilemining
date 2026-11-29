@@ -253,6 +253,13 @@ async function buildCedict() {
     rows.push(tw ? [m[1], m[2], m[3], defs, tw] : [m[1], m[2], m[3], defs]);
   }
   if (rows.length < 50000) throw new Error(`only ${rows.length} entries`);
+  // For searching in English (as for Japanese): "id<TAB>definitions", ids being the rows' positions.
+  const english = rows.map((r, i) => `${i + 1}\t${r[3].filter((d) => !/^(Taiwan pr\.|CL:|variant of|old variant of|see )/.test(d)).join('; ').replace(/[\t\n]/g, ' ')}`).join('\n');
+  await writeFile(join(outDir, 'zh-english.txt'), english);
+  // For pattern search: every word, in both scripts.
+  const words = new Set();
+  for (const r of rows) { words.add(r[0]); words.add(r[1]); }
+  await writeFile(join(outDir, 'zh-headwords.txt'), [...words].join('\n'));
   const gz = gzipSync(JSON.stringify({ format: 1, title: 'CC-CEDICT', version: new Date().toISOString().slice(0, 10), rows }), { level: 9 });
   await writeFile(join(outDir, 'cedict.json.gz'), gz);
   console.log(`CC-CEDICT: ${rows.length} entries, cedict.json.gz (${(gz.length / 1e6).toFixed(1)} MB)`);

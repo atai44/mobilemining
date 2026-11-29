@@ -3,7 +3,9 @@ import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view,
 import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
 import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
-import { englishSearch, lookupAt, patternSearch } from '../dictionaries';
+import { englishSearch, lookupAt, patternSearch, pinyinSearch } from '../dictionaries';
+import { CEDICT_V } from '../lib/db';
+import { BUILTIN_CEDICT, BUILTIN_JMDICT } from '../lib/settings';
 import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
@@ -43,10 +45,16 @@ async function search(query: string, english = false): Promise<{ doc: Scan; resu
   const text = query.trim();
   const latin = !JA.test(text) && /[a-z]/i.test(text);
   if (settings.value.language === 'zh') {
-    const doc = textDoc(text);
-    const results = await lookupAt(doc.text, 0);
-    const span = results[0] ? results[0].span ?? results[0].length : 0;
-    return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+    if (!latin) {
+      const doc = textDoc(text);
+      const results = await lookupAt(doc.text, 0);
+      const span = results[0] ? results[0].span ?? results[0].length : 0;
+      return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+    }
+    // Latin letters: pinyin first (tones optional), then the English definitions.
+    const py = english ? [] : await pinyinSearch(text);
+    const results = py.length ? py : await englishSearch(text);
+    return { doc: textDoc(results[0]?.expression ?? text), results, whole: true, english: !py.length };
   }
   if (!english) {
     // Japanese as typed, or romaji read as hiragana and then katakana.
@@ -206,7 +214,7 @@ export function CaptureView() {
         </div>
       )}
       {found && !JA.test(found.query) && /[a-z]/i.test(found.query) && (found.english ? asEnglish : true) && (
-        <button class="button link" onClick={() => setAsEnglish(!asEnglish)} data-testid="english-toggle">{asEnglish ? `Japanese “${found.query}”` : `English “${found.query}”`}</button>
+        <button class="button link" onClick={() => setAsEnglish(!asEnglish)} data-testid="english-toggle">{asEnglish ? `${settings.value.language === 'zh' ? 'Pinyin' : 'Japanese'} “${found.query}”` : `English “${found.query}”`}</button>
       )}
       {found && fromPattern && <button class="button link" onClick={() => setQuery(fromPattern)} data-testid="pattern-back">← {fromPattern}</button>}
       {found && (
@@ -252,7 +260,9 @@ function DictionaryCard() {
   const [error, setError] = useState<string | null>(null);
   const d = dicts.value;
   const zh = settings.value.language === 'zh';
-  const installed = zh ? !!d?.cedict : !!d?.jmdict;
+  // A built-in dictionary the user removed counts as dealt with: it isn't installed again unasked.
+  const removed = (settings.value.removedBuiltins ?? []).includes(zh ? BUILTIN_CEDICT : BUILTIN_JMDICT);
+  const installed = removed || (zh ? d?.cedict?.v === CEDICT_V : !!d?.jmdict);
 
   const install = async () => {
     setError(null);

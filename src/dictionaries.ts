@@ -1,11 +1,11 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { entriesById, getMeta, installCedict, installDictionaries, lookupKeys, lookupZh, openDb, setMeta, type InstallProgress } from './lib/db';
+import { entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
 import { dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
-import { BUILTIN_CEDICT, BUILTIN_JMDICT, switchLanguage, syncDictionaryList, type Language } from './lib/settings';
-import { findTermsZh } from './lib/zh';
+import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC, switchLanguage, syncDictionaryList, type Language } from './lib/settings';
+import { findTermsZh, zhEntryResults } from './lib/zh';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
 import { compilePattern, parseKanjiParts, searchHeadwords, type KanjiParts } from './lib/pattern';
@@ -69,13 +69,18 @@ const EXTRAS = [
  * pitch accent and frequency dictionaries.
  */
 export async function installStarterDictionaries(onProgress: InstallProgress): Promise<void> {
+  const back = (...names: string[]) => updateSettings((s) => {
+    s.removedBuiltins = (s.removedBuiltins ?? []).filter((n) => !names.includes(n));
+    for (const d of s.dictionaries) if (names.includes(d.name)) d.enabled = true;
+  });
   if (settings.value.language === 'zh') {
-    if (!dicts.value?.cedict) { await installCedict(BASE, onProgress); await refreshDicts(); }
+    if (dicts.value?.cedict?.v !== CEDICT_V) { await installCedict(BASE, onProgress); await refreshDicts(); back(BUILTIN_CEDICT); }
     return;
   }
-  if (!dicts.value?.jmdict) {
+  if (!dicts.value?.jmdict || !dicts.value?.kanjidic) {
     await installDictionaries(BASE, onProgress);
     await refreshDicts();
+    back(BUILTIN_JMDICT, BUILTIN_KANJIDIC);
   }
   for (const x of EXTRAS) {
     let offered = false;
@@ -103,14 +108,19 @@ const fetchDict = async (file: string) => {
 };
 
 let patternData: Promise<{ parts: KanjiParts; headwords: string }> | null = null;
+let patternLanguage: Language | null = null;
 /**
  * The data pattern search runs on, loaded the first time it is used and kept in memory. The
  * word list is the user's own (built from their dictionaries in Settings) when there is one.
  */
 function loadPatternData() {
+  const lang = settings.value.language;
+  if (patternLanguage !== lang) { patternData = null; patternLanguage = lang; }
   patternData ??= (async () => {
-    const own = await getMeta<string>(HEADWORDS_KEY).catch(() => undefined);
-    const [parts, headwords] = await Promise.all([fetchDict('kanji-parts.json').then((r) => r.json()), own ?? fetchDict('headwords.txt').then((r) => r.text())]);
+    // Chinese has its own word list (CC-CEDICT's words in both scripts); the one built from the
+    // user's dictionaries is the Japanese profile's.
+    const own = lang === 'zh' ? undefined : await getMeta<string>(HEADWORDS_KEY).catch(() => undefined);
+    const [parts, headwords] = await Promise.all([fetchDict('kanji-parts.json').then((r) => r.json()), own || fetchDict(lang === 'zh' ? 'zh-headwords.txt' : 'headwords.txt').then((r) => r.text())]);
     return { parts: parseKanjiParts(parts), headwords };
   })();
   patternData.catch(() => { patternData = null; });
@@ -159,7 +169,7 @@ export async function patternSearch(query: string, limit = 200): Promise<{ match
 
 // --- Searching in English ----------------------------------------------------------------------
 
-let englishText: Promise<string> | null = null;
+const englishTexts: Partial<Record<Language, Promise<string>>> = {};
 /**
  * Entries of the built-in dictionary whose definitions contain the English word(s), best first:
  * the word as a whole definition ("to eat" for eat) before it inside a longer one, common
@@ -168,9 +178,11 @@ let englishText: Promise<string> | null = null;
 export async function englishSearch(query: string, limit = 30): Promise<TermResult[]> {
   const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
   if (q.length < 2) return [];
-  englishText ??= fetchDict('english.txt').then((r) => r.text());
-  englishText.catch(() => { englishText = null; });
-  const text = await englishText;
+  const lang = settings.value.language;
+  const zh = lang === 'zh';
+  englishTexts[lang] ??= fetchDict(zh ? 'zh-english.txt' : 'english.txt').then((r) => r.text());
+  englishTexts[lang]!.catch(() => { delete englishTexts[lang]; });
+  const text = await englishTexts[lang]!;
   const re = new RegExp(`(?<![a-z])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, 'gi');
   const hits: { id: number; score: number }[] = [];
   let lastLine = -1;
@@ -189,10 +201,31 @@ export async function englishSearch(query: string, limit = 30): Promise<TermResu
         best = Math.max(best, s - Math.min(si, 5) * 6);
       }
     });
-    // The file is in order of how common entries are: earlier lines win ties.
-    hits.push({ id: Number(text.slice(start, tab)), score: best * 1000 - order++ });
+    // Japanese: the file is in order of how common entries are, so earlier lines win ties.
+    // Chinese has no such order: the entry that says least besides the word wins.
+    hits.push({ id: Number(text.slice(start, tab)), score: best * 1000 - (zh ? Math.min(999, end - tab) : order++) });
     re.lastIndex = end;
   }
   hits.sort((a, b) => b.score - a.score);
-  return entryResults(await entriesById(hits.slice(0, limit).map((h) => h.id)));
+  const ids = hits.slice(0, limit).map((h) => h.id);
+  return zh ? zhEntryResults(await zhEntriesById(ids), settings.value.zh.taiwan) : entryResults(await entriesById(ids));
+}
+
+// --- Chinese: searching by pinyin ----------------------------------------------------------------
+
+/** Words whose pinyin starts with what was typed ("tushu", "tu2 shu1", "túshū" all find 图书 and 图书馆). */
+export async function pinyinSearch(typed: string): Promise<TermResult[]> {
+  return zhEntryResults(await lookupZhPinyin(typed), settings.value.zh.taiwan);
+}
+
+/** Takes a built-in dictionary off the device. It stays in the list, switched off, and can be installed again. */
+export async function removeBuiltinDictionary(name: string) {
+  const which = name === BUILTIN_JMDICT ? 'jmdict' : name === BUILTIN_CEDICT ? 'cedict' : 'kanjidic';
+  await removeBuiltin(which);
+  updateSettings((s) => {
+    s.removedBuiltins = [...new Set([...(s.removedBuiltins ?? []), name])];
+    const d = s.dictionaries.find((x) => x.name === name);
+    if (d) d.enabled = false;
+  });
+  await refreshDicts();
 }

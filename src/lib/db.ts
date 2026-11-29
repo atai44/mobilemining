@@ -104,7 +104,13 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 
 // --- Dictionary install --------------------------------------------------------------------
 
-export interface DictStatus { jmdict?: { version: string; count: number }; kanjidic?: { version: string; count: number }; cedict?: { version: string; count: number } }
+export interface DictStatus { jmdict?: { version: string; count: number }; kanjidic?: { version: string; count: number }; cedict?: { version: string; count: number; v?: number } }
+
+/** Bumped when the stored form of CC-CEDICT changes (2: findable by pinyin), so it is installed again. */
+export const CEDICT_V = 2;
+
+/** Pinyin as a search key: no tones, spaces or marks; ü as v. */
+export const pinyinKey = (p: string) => p.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/u:|ü/g, 'v').replace(/[^a-z]/g, '');
 
 /** A CC-CEDICT entry: traditional and simplified forms, pinyin with tone numbers (Taiwan's where it differs), definitions. */
 export interface ZhEntry { id: number; t: string; s: string; p: string; tw?: string; d: string[]; keys: string[] }
@@ -212,12 +218,49 @@ export async function installCedict(base: string, onProgress: InstallProgress): 
   for (let i = 0; i < data.rows.length; i += BATCH) {
     const tx = db.transaction('zterms', 'readwrite');
     const store = tx.objectStore('zterms');
-    data.rows.slice(i, i + BATCH).forEach(([t, s, p, d, tw], k) => store.put({ id: i + k + 1, t, s, p, tw, d, keys: t === s ? [t] : [t, s] } satisfies ZhEntry));
+    data.rows.slice(i, i + BATCH).forEach(([t, s, p, d, tw], k) => {
+      // Found by either written form, and by its pinyin typed without tones (lü as lv or lu).
+      const py = pinyinKey(p);
+      const keys = new Set([t, s, `py:${py}`, `py:${py.replace(/v/g, 'u')}`]);
+      store.put({ id: i + k + 1, t, s, p, tw, d, keys: [...keys] } satisfies ZhEntry);
+    });
     await txDone(tx);
     onProgress('Importing CC-CEDICT', Math.min(i + BATCH, data.rows.length), data.rows.length);
     await yieldToUi();
   }
-  await setMeta('dicts', { ...(await dictStatus()), cedict: { version: data.version, count: data.rows.length } } satisfies DictStatus);
+  await setMeta('dicts', { ...(await dictStatus()), cedict: { version: data.version, count: data.rows.length, v: CEDICT_V } } satisfies DictStatus);
+}
+
+/** CC-CEDICT entries whose pinyin starts with what was typed (tones ignored), exact matches and short words first. */
+export async function lookupZhPinyin(typed: string, limit = 40): Promise<ZhEntry[]> {
+  const q = pinyinKey(typed);
+  if (!q) return [];
+  const db = await openDb();
+  const index = db.transaction('zterms').objectStore('zterms').index('keys');
+  const hits = (await promisify(index.getAll(IDBKeyRange.bound(`py:${q}`, `py:${q}\uffff`), 400))) as ZhEntry[];
+  const seen = new Set<number>();
+  return hits.filter((e) => !seen.has(e.id) && seen.add(e.id))
+    .sort((a, b) => Number(pinyinKey(b.p) === q) - Number(pinyinKey(a.p) === q) || a.t.length - b.t.length || a.id - b.id)
+    .slice(0, limit);
+}
+
+export async function zhEntriesById(ids: number[]): Promise<ZhEntry[]> {
+  const db = await openDb();
+  const store = db.transaction('zterms').objectStore('zterms');
+  const got = await Promise.all(ids.map((id) => promisify(store.get(id)) as Promise<ZhEntry | undefined>));
+  return got.filter((e): e is ZhEntry => !!e);
+}
+
+/** Removes a built-in dictionary's data from the device (it can be installed again from the app's files). */
+export async function removeBuiltin(which: 'jmdict' | 'kanjidic' | 'cedict'): Promise<void> {
+  const db = await openDb();
+  const store = which === 'jmdict' ? 'terms' : which === 'kanjidic' ? 'kanji' : 'zterms';
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).clear();
+  await txDone(tx);
+  const status = await dictStatus();
+  delete status[which];
+  await setMeta('dicts', status);
 }
 
 /** CC-CEDICT entries for many forms (traditional or simplified) in one transaction. */

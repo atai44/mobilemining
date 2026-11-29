@@ -29,6 +29,8 @@ export interface Settings {
   language: Language;
   /** The profiles of the languages not in use right now. */
   profiles: Partial<Record<Language, Profile>>;
+  /** Built-in dictionaries the user took off the device (not installed again by themselves). */
+  removedBuiltins?: string[];
   zh: {
     /** Taiwan's pronunciation first where it differs from the mainland's. */
     taiwan: boolean;

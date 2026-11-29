@@ -105,3 +105,18 @@ export async function findTermsZh(text: string[], start: number, src: ZhSources,
   out.sort((a, b) => b.length - a.length || rank(a.definitions[0]?.dict ?? '') - rank(b.definitions[0]?.dict ?? '') || b.score - a.score);
   return out.slice(0, maxResults).map(({ key: _k, ids: _i, ...r }) => ({ ...r, span: winIndex[r.length - 1] - start + 1 }) as TermResult);
 }
+
+/** CC-CEDICT entries as results (for searches that find entries, not text), written in the script in use. */
+export function zhEntryResults(entries: ZhEntry[], taiwan: boolean): TermResult[] {
+  return entries.map((e) => {
+    const word = taiwan ? e.t : e.s;
+    const cn = pinyin(e.p), tw = e.tw ? pinyin(e.tw) : '';
+    const reading = tw && tw !== cn ? (taiwan ? `${tw} (CH: ${cn})` : `${cn} (TW: ${tw})`) : cn;
+    const length = Array.from(word).length;
+    return {
+      length, span: length, source: word, term: word, reasons: [], expression: word, reading, senses: [], frequencies: [], pitches: [], common: false, priority: 1000, score: 0,
+      alternates: [e.t, e.s].filter((f) => f !== word),
+      definitions: [{ dict: BUILTIN_CEDICT, glossary: e.d.filter((d) => !/^Taiwan pr\./.test(d)).map(prettyDef), tags: [], termTags: [], score: 0, sequence: e.id }],
+    } satisfies TermResult;
+  });
+}
