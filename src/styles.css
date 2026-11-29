@@ -591,3 +591,5 @@ select { max-width: 100%; min-width: 0; }
 .scan-menu { display: flex; flex-direction: column; gap: 8px; }
 .scan-menu h2 { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-strip button { -webkit-touch-callout: none; user-select: none; }
+
+.diag { margin: 8px 0 0; padding: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 0.72rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

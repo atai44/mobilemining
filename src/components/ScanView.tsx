@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -64,7 +64,7 @@ export function ScanView() {
     const t0 = performance.now();
     unknownSpans(s.text, filter, () => stale).then((spans) => {
       if (stale) return;
-      console.info(`Anki check: ${s.text.length} characters in ${Math.round(performance.now() - t0)} ms`);
+      diag.lastNewWords = { ms: Math.round(performance.now() - t0), chars: s.text.length };
       const set = new Set<number>();
       for (const sp of spans) for (let i = sp.start; i < sp.end; i++) set.add(i);
       unknownMarks.value = set;
@@ -111,7 +111,9 @@ export function ScanView() {
       }
       // The entry for what was tapped is shown at once.
       const seq = ++tapSeq.current;
+      const t0 = performance.now();
       const forward = await dictLookup(cur.text, index);
+      diag.lookups = [...diag.lookups.slice(-19), Math.round(performance.now() - t0)];
       if (tapSeq.current !== seq) return;
       setPopup({ pos: locate(cur, index), index, results: forward, anchor, tapOffset: 0 });
       // When that is at most one character, the tap may have been on the later part of a word

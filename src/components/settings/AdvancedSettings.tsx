@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import { headwordStatus, rebuildHeadwords, refreshDictionaries, resetHeadwords } from '../../dictionaries';
 import { cleanDictionaryStorage } from '../../lib/yomitan/importer';
-import { settings, showToast, updateSettings } from '../../store';
+import { diag, ocrState, savedScans, settings, showToast, updateSettings } from '../../store';
+import { installedDictionaries } from '../../dictionaries';
+import { localEngine } from '../../lib/ocr/client';
+import { isNative } from '../../lib/native';
 
 /** Settings few people need. */
 export function AdvancedSettings() {
@@ -68,6 +71,45 @@ export function AdvancedSettings() {
           </button>
         </div>
       </div>
+      <Diagnostics />
     </section>
+  );
+}
+
+/** What the app is using and how long things take on this device, as text that can be copied and sent. */
+function Diagnostics() {
+  const [text, setText] = useState<string | null>(null);
+  const collect = async () => {
+    const nav = navigator as Navigator & { deviceMemory?: number; storage: StorageManager };
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+    const est = await nav.storage?.estimate?.().catch(() => undefined);
+    const mb = (n?: number) => (n === undefined ? '?' : `${(n / 1e6).toFixed(0)} MB`);
+    const look = diag.lookups;
+    const sorted = [...look].sort((a, b) => a - b);
+    const dictRows = installedDictionaries.value.reduce((n, d) => n + d.counts.terms + d.counts.termMeta, 0);
+    const lines = [
+      `MobileMining ${__APP_VERSION__}${isNative() ? ' (Android app)' : ' (browser)'}`,
+      `Device: ${nav.hardwareConcurrency ?? '?'} cores, ${nav.deviceMemory ?? '?'} GB memory class, screen ${screen.width}×${screen.height} @${devicePixelRatio}`,
+      `Storage used by the app: ${mb(est?.usage)} of ${mb(est?.quota)} allowed`,
+      `Memory, this page's scripts: ${mem ? `${mb(mem.usedJSHeapSize)} of ${mb(mem.jsHeapSizeLimit)}` : 'not reported by this browser'} (the reader's workers and photos are extra)`,
+      `Reader: ${localEngine.concurrency} worker(s), state ${ocrState.value.state}`,
+      `Dictionaries: ${installedDictionaries.value.length} imported, ${dictRows.toLocaleString()} rows; ${savedScans.value.length} saved scans, ${mb(savedScans.value.reduce((n, x) => n + x.size, 0))}`,
+      `Last page read: ${diag.lastPage.readMs ? `${diag.lastPage.pixels}px, lines found after ${diag.lastPage.findMs} ms, all ${diag.lastPage.lines} lines (${diag.lastPage.chars} characters) read after ${diag.lastPage.readMs} ms` : 'none this session'}`,
+      `Lookups (last ${look.length}): ${look.length ? `median ${sorted[Math.floor(sorted.length / 2)]} ms, slowest ${sorted[sorted.length - 1]} ms` : 'none this session'}`,
+      `New words: ${diag.lastNewWords.ms ? `${diag.lastNewWords.chars} characters checked in ${diag.lastNewWords.ms} ms` : 'not used this session'}`,
+      nav.userAgent,
+    ];
+    setText(lines.join('\n'));
+  };
+  return (
+    <div class="field" data-testid="diagnostics">
+      <span>Diagnostics</span>
+      <p class="muted small">What the app uses and how long things took this session. Read a page and tap a few words first for the timings.</p>
+      <div class="row wrap">
+        <button class="button" onClick={collect} data-testid="diagnostics-show">{text ? 'Refresh' : 'Show'}</button>
+        {text && <button class="button" onClick={() => navigator.clipboard?.writeText(text).then(() => showToast('Copied', 'ok'), () => showToast('Could not copy', 'error'))}>Copy</button>}
+      </div>
+      {text && <pre class="diag" data-testid="diagnostics-text">{text}</pre>}
+    </div>
   );
 }

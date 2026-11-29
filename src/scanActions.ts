@@ -10,7 +10,7 @@ import { lookupPrefix } from './lib/db';
 import { openPdf, pageText, renderPage } from './lib/pdf';
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { checkFurigana, type FuriganaCheck } from './lib/rubyCheck';
-import { dicts, refreshSavedScans, savedScans } from './store';
+import { diag, dicts, refreshSavedScans, savedScans } from './store';
 import { deleteScan, getScan, putScan, type PageSnap, type SavedScan } from './lib/db';
 
 const MAX_SIDE = 3000;
@@ -298,6 +298,9 @@ function withPieces(sections: string[][] | null, lines: OcrLine[]): string[][] |
   return sections.map((g) => g.flatMap((k) => [k, ...(pieces.get(k) ?? [])]));
 }
 
+/** When the page on screen started being read, and how long finding its lines / reading it took (for Diagnostics). */
+let readStarted = 0;
+
 /** Recomputes the page (text, furigana, sections, pending lines) from OCR results and edits. */
 export function rebuild() {
   const s = scan.value;
@@ -343,9 +346,15 @@ export function rebuild() {
     areas: areaInfo,
     error: page.error,
   });
+  if (readStarted && sess?.detected && !diag.lastPage.findMs) diag.lastPage.findMs = Math.round(performance.now() - readStarted);
+  if (readStarted && phase === 'done' && sess) {
+    diag.lastPage = { ...diag.lastPage, readMs: Math.round(performance.now() - readStarted), lines: lines.length, chars: lines.reduce((n, l) => n + l.chars.length, 0), pixels: `${s.canvas.width}×${s.canvas.height}` };
+    readStarted = 0;
+  }
   if (phase === 'done' && !lines.length && !s.busy) showToast('No text found', 'info');
   if (phase === 'done' && s.doc) void prefetchPdf(s.doc.page + 1);
   if (phase === 'done' && lines.length) void keepReading();
+  if (phase === 'done' && lines.length) scheduleTurnAhead();
 }
 
 // --- PDFs ---------------------------------------------------------------------------------
@@ -524,6 +533,8 @@ export function startAnalysis() {
   if (!s?.canvas) return;
   page.session?.cancel();
   page = freshPage();
+  readStarted = performance.now();
+  diag.lastPage = { findMs: 0, readMs: 0, lines: 0, chars: 0, pixels: '' };
   const canvas = s.canvas;
   const o = { ...settings.value.ocr, orientation: pageDirection ?? settings.value.ocr.orientation };
   setScan({ progress: { phase: 'models', done: 0, total: 0 }, error: null });
@@ -1075,10 +1086,42 @@ export async function rotateScan() {
     restore(kept);
     return;
   }
+  // Not read ahead yet: say so at once (turning a big photo takes a moment), then turn and read.
+  scan.value = { ...s, busy: true };
+  await new Promise((r) => setTimeout(r));
   const c = rotateCanvas(s.canvas, 270); // 90° clockwise
   checkedOrientation.add(c);
-  scan.value = { ...blankScan(c, await canvasUrl(c), s.source, s.ref), doc: s.doc };
+  const url = await canvasUrl(c);
+  if (scan.value?.ref !== s.ref) { URL.revokeObjectURL(url); return; }
+  scan.value = { ...blankScan(c, url, s.source, s.ref), doc: s.doc };
   startAnalysis();
+}
+
+let turnAheadTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Once a page has been read and nothing has happened for a few seconds, the next turn of it
+ * (what ⟳ would show) is read in the background, so that pressing Turn shows it at once. Only
+ * one turn ahead, and only on devices with memory to spare: each turn is a second copy of the photo.
+ */
+function scheduleTurnAhead() {
+  if (turnAheadTimer || ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) < 4) return;
+  turnAheadTimer = setTimeout(() => { turnAheadTimer = null; void turnAhead(); }, 4000);
+}
+async function turnAhead() {
+  const s = scan.value;
+  const next = (turn + 1) % 4;
+  if (!s?.canvas || settings.value.ocr.engine !== 'local' || turns.has(next) || areaJobs.size) return;
+  if (!(page.session ? page.session.finished : page.phase === 'done')) return;
+  const here = turn;
+  const stale = () => scan.value?.canvas !== s.canvas || turn !== here || turns.has(next);
+  const c = rotateCanvas(s.canvas, 270);
+  checkedOrientation.add(c);
+  const url = await canvasUrl(c);
+  if (stale()) { URL.revokeObjectURL(url); return; }
+  const pg = freshPage();
+  pg.phase = 'read';
+  pg.session = new OcrSession(c, { ...settings.value.ocr }, () => scheduleRebuild());
+  turns.set(next, { page: pg, scan: { ...blankScan(c, url, s.source, s.ref), doc: s.doc } });
 }
 
 /** JPEG of the full page (downscaled) or of one recognized line, for the Anki card. */

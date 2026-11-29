@@ -50,6 +50,13 @@ export const dictErrors = signal<string[]>([]);
 export const autoLookup = signal(false);
 /** Running as the lookup panel over another app (Android text-selection menu). */
 export const lookupPanel = signal(false);
+/** Timings and counts for the Diagnostics panel (Settings → Advanced). Plain values, read when the panel is shown. */
+export const diag = {
+  lastPage: { findMs: 0, readMs: 0, lines: 0, chars: 0, pixels: '' },
+  lookups: [] as number[],
+  lastNewWords: { ms: 0, chars: 0 },
+};
+
 /** Reading with everything put away: no tabs, toolbars or outlines; a tap on a word still looks it up. */
 export const immersive = signal(false);
 /** A page being checked against Anki: words the user doesn't have are marked on it. */
