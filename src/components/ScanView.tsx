@@ -14,7 +14,7 @@ import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
 import { CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
-import { knownWords, unknownSpans } from '../review';
+import { cachedKnownWords, knownWords, unknownSpans } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -599,14 +599,22 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
  */
 async function toggleNewWords() {
   if (reviewFilter.value) { reviewFilter.value = null; return; }
+  const { min, max } = settings.value.review;
+  const bounds = { min: min > 0 ? min : undefined, max: max > 0 ? max : undefined };
+  const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((w) => b.has(w));
   try {
-    showToast('Reading your cards…', 'info');
-    const { known, fromAnki } = await knownWords();
-    const { min, max } = settings.value.review;
-    reviewFilter.value = { known, min: min > 0 ? min : undefined, max: max > 0 ? max : undefined };
-    showToast(`${known.size.toLocaleString()} known words (${fromAnki.toLocaleString()} from Anki)`, 'info');
+    // The list from last time marks the page at once; Anki is read again meanwhile, and the
+    // marks are redone only if the list turned out to have changed.
+    const kept = await cachedKnownWords();
+    if (kept) reviewFilter.value = { known: kept.known, ...bounds };
+    else showToast('Reading your cards…', 'info');
+    const fresh = await knownWords();
+    if (!kept) showToast(`${fresh.known.size.toLocaleString()} known words (${fresh.fromAnki.toLocaleString()} from Anki)`, 'info');
+    if (reviewFilter.value && kept && same(kept.known, fresh.known)) return;
+    if (reviewFilter.value || !kept) reviewFilter.value = { known: fresh.known, ...bounds };
   } catch (e) {
-    showToast(String((e as Error).message ?? e), 'error');
+    // With a list from before, the marks stay; Anki just couldn't be reached to refresh it.
+    if (!reviewFilter.value) showToast(String((e as Error).message ?? e), 'error');
   }
 }
 
@@ -999,7 +1007,6 @@ function TextPanel({ highlight, onTap, onShowImage }: {
         <Tool icon={<SavedIcon />} label="Saved" onClick={() => (savedOpen.value = true)} title="Saved scans" testid="saved-button" />
         <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} title="Mark the words that aren't in Anki (range in Settings)" testid="anki-check" />
       </div>
-      <EyeToggle />
       {editing ? (
         <div class="edit-box">
           <textarea lang="ja" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)} style={{ fontSize: `${d.fontSize}px` }} />

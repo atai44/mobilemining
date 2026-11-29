@@ -158,11 +158,13 @@ await shot('02-settings');
   await page.waitForSelector('[data-field="Meaning"]');
   // Appearance
   await page.click('[data-testid=theme] >> text=Dark');
-  await page.$eval('[data-testid=highlight-color]', (e) => { e.value = '#00aaff'; e.dispatchEvent(new Event('input', { bubbles: true })); });
-  const look = await page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), document.documentElement.style.getPropertyValue('--hl')]);
+  const size0 = await page.$eval('[data-testid=font-size]', (e) => e.textContent);
+  await page.click('[data-testid=font-larger]');
+  const look = await page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), document.querySelector('[data-testid=font-size]').textContent, document.querySelector('[data-testid=sample-text]').style.fontSize]);
+  await page.click('[data-testid=font-smaller]');
   await page.click('[data-testid=theme] >> text=Light');
   const light = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
-  check(look[0] === 'dark' && look[1] === '#1a1a1b' && look[2] === 'rgba(0, 170, 255, 0.45)' && light === '#f0f0f0', `theme and highlight colour settings (${look.join(' ')}; light ${light})`);
+  check(look[0] === 'dark' && look[1] === '#1a1a1b' && look[2] === '23px' && look[3] === '23px' && size0 === '22px' && light === '#f0f0f0', `theme, and text size by steps with sample text (${look.join(' ')}; light ${light})`);
   await page.click('[data-testid=theme] >> text=Auto');
   check(!(await page.$eval('.settings', (e) => e.innerText)).includes('wasm'), 'no engine jargon in Settings');
 }

@@ -1,6 +1,6 @@
 // Checking a page against what is already in Anki: which words on it are new to the user.
 import { client, usesApi } from './lib/anki';
-import { listNotes } from './lib/db';
+import { getMeta, listNotes, setMeta } from './lib/db';
 import type { TermResult } from './lib/lookup';
 import { enabledDictionaries, installedDictionaries, lookupAt, occurrenceFreqDicts } from './dictionaries';
 import { settings } from './store';
@@ -19,22 +19,44 @@ export interface ReviewFilter {
 
 const strip = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\[[^\]]*\]/g, '').replace(/&nbsp;/g, ' ').trim();
 
+const KNOWN = 'knownWords';
+interface KnownCache { words: string[]; fromAnki: number; at: number }
+
+/** The list kept on the device from the last time Anki was read (null before the first time). */
+export async function cachedKnownWords(): Promise<{ known: Set<string>; fromAnki: number } | null> {
+  const c = await getMeta<KnownCache>(KNOWN).catch(() => undefined);
+  return c ? { known: new Set(c.words), fromAnki: c.fromAnki } : null;
+}
+
 /**
- * The words the user already has: the word field of the cards in their Anki deck (when the app
- * talks to Anki directly), plus everything in the Mined list.
+ * The words the user already has, read fresh: the word field of their cards in Anki, for every
+ * note type they have set up (each has its own field mapping), plus everything in the Mined
+ * list. Kept on the device for next time.
  */
 export async function knownWords(): Promise<{ known: Set<string>; fromAnki: number }> {
   const st = settings.value;
   const known = new Set<string>();
   for (const n of await listNotes()) if (n.fields.expression) known.add(n.fields.expression);
   let fromAnki = 0;
-  if (usesApi(st) && st.anki.model) {
-    // The field that holds the word: the one mapped to {expression}.
-    const entries = Object.entries(st.anki.fields);
-    const field = (entries.find(([, t]) => t.trim() === '{expression}') ?? entries.find(([, t]) => t.includes('{expression}')) ?? entries[0])?.[0];
-    if (!field) throw new Error('No Anki field holds the word (Settings → Anki)');
-    for (const v of await client(st).fieldValues(st.anki.model, field, st.anki.deck)) { const w = strip(v); if (w) { known.add(w); fromAnki++; } }
+  if (usesApi(st)) {
+    // Each note type's word field: the one mapped to {expression}.
+    const mappings: Record<string, Record<string, string>> = { ...st.anki.savedFields };
+    if (st.anki.model) mappings[st.anki.model] = st.anki.fields;
+    const wordField = (fields: Record<string, string>) => {
+      const entries = Object.entries(fields);
+      return (entries.find(([, t]) => t.trim() === '{expression}') ?? entries.find(([, t]) => t.includes('{expression}')))?.[0];
+    };
+    const c = client(st);
+    const available = new Set(await c.modelNames().catch(() => [] as string[]));
+    for (const [model, fields] of Object.entries(mappings)) {
+      const field = wordField(fields);
+      if (!field || (available.size && !available.has(model))) continue;
+      // The chosen deck for the note type in use; other note types are read wherever their cards are.
+      const values = await c.fieldValues(model, field, model === st.anki.model ? st.anki.deck : '').catch(() => [] as string[]);
+      for (const v of values) { const w = strip(v); if (w) { known.add(w); fromAnki++; } }
+    }
   }
+  await setMeta(KNOWN, { words: [...known], fromAnki, at: Date.now() } satisfies KnownCache).catch(() => {});
   return { known, fromAnki };
 }
 

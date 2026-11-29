@@ -1,6 +1,7 @@
 import { settings, updateSettings, ocrState } from '../store';
 import type { FuriganaMode } from '../lib/settings';
 import { Toggle } from './ui';
+import { quoteOfTheDay } from '../lib/quotes';
 import { AnkiSettings } from './settings/AnkiSettings';
 import { DictionarySettings } from './settings/DictionarySettings';
 import { BackupSettings } from './settings/BackupSettings';
@@ -8,6 +9,7 @@ import { AdvancedSettings } from './settings/AdvancedSettings';
 
 export function SettingsView() {
   const st = settings.value;
+  const quote = quoteOfTheDay();
   return (
     <div class="page settings">
       <header class="page-header"><h1>Settings</h1></header>
@@ -39,8 +41,13 @@ export function SettingsView() {
         </label>
         <Toggle label="Auto-rotate" checked={st.ocr.autoRotate} onChange={(v) => updateSettings((s) => (s.ocr.autoRotate = v))} />
         <label class="field">
-          <span>Resolution: {st.ocr.detMaxSide}px</span>
-          <input type="range" min={960} max={2560} step={64} value={st.ocr.detMaxSide} onInput={(e) => updateSettings((s) => (s.ocr.detMaxSide = Number((e.target as HTMLInputElement).value)))} />
+          <span>Resolution</span>
+          {/* A list, not a slider: a finger passing over a slider while scrolling changes it */}
+          <select value={st.ocr.detMaxSide} onChange={(e) => updateSettings((s) => (s.ocr.detMaxSide = Number((e.target as HTMLSelectElement).value)))} data-testid="ocr-resolution">
+            {[...new Set([960, 1280, 1536, 1920, 2240, 2560, st.ocr.detMaxSide])].sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>{n}px{n === 1536 ? ' (standard)' : n < 1536 ? ' · faster' : ' · small text'}</option>
+            ))}
+          </select>
         </label>
         {ocrState.value.state === 'error' && <p class="error small">{ocrState.value.message}</p>}
       </section>
@@ -55,14 +62,19 @@ export function SettingsView() {
             ))}
           </div>
         </div>
-        <label class="field row space">
-          <span>Highlight colour</span>
-          <input type="color" class="color" value={st.display.highlight} onInput={(e) => updateSettings((s) => (s.display.highlight = (e.target as HTMLInputElement).value))} data-testid="highlight-color" />
-        </label>
-        <label class="field">
-          <span>Text size: {st.display.fontSize}px</span>
-          <input type="range" min={14} max={40} value={st.display.fontSize} onInput={(e) => updateSettings((s) => (s.display.fontSize = Number((e.target as HTMLInputElement).value)))} />
-        </label>
+        <div class="field">
+          <span>Text size</span>
+          {/* Steps, not a slider: a finger passing over a slider while scrolling changes it */}
+          <div class="row">
+            <button class="button" onClick={() => updateSettings((s) => (s.display.fontSize = Math.max(14, s.display.fontSize - 1)))} aria-label="Smaller text" data-testid="font-smaller">−</button>
+            <span class="font-size" data-testid="font-size">{st.display.fontSize}px</span>
+            <button class="button" onClick={() => updateSettings((s) => (s.display.fontSize = Math.min(40, s.display.fontSize + 1)))} aria-label="Larger text" data-testid="font-larger">+</button>
+          </div>
+          <p class="sample-text" lang="ja" style={{ fontSize: `${st.display.fontSize}px` }} data-testid="sample-text">
+            {quote.text}
+            <span class="sample-source">{quote.author}『{quote.work}』</span>
+          </p>
+        </div>
         <Toggle label="縦書き text" checked={st.display.vertical} onChange={(v) => updateSettings((s) => (s.display.vertical = v))} />
         <Toggle label="Underline unsure characters" checked={st.display.highlightLowConfidence} onChange={(v) => updateSettings((s) => (s.display.highlightLowConfidence = v))} />
         <Toggle label="Line break ends sentence" checked={st.display.hardLineBreaks} onChange={(v) => updateSettings((s) => (s.display.hardLineBreaks = v))} />

@@ -577,3 +577,17 @@ select { max-width: 100%; min-width: 0; }
 .row > select, .row > .grow { min-width: 0; }
 .row > select.grow { flex: 1 1 0; }
 .card { min-width: 0; max-width: 100%; }
+
+/* Choices in a row fill it: no empty stretch after the last one that looks like part of it */
+.segmented { display: flex; }
+.segmented button { flex: 1 1 0; min-width: 0; }
+.font-size { min-width: 3.5em; text-align: center; }
+.sample-text { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--border); background: var(--surface); line-height: 1.8; }
+.sample-source { display: block; margin-top: 4px; font-size: 0.75rem; color: var(--muted); }
+
+/* What the open button takes, under its icon */
+.capture-buttons .big-button { flex-direction: column; gap: 4px; }
+.big-hint { font-size: 0.68rem; color: var(--muted); }
+.scan-menu { display: flex; flex-direction: column; gap: 8px; }
+.scan-menu h2 { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-strip button { -webkit-touch-callout: none; user-select: none; }

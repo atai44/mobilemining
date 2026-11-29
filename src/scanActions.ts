@@ -1024,6 +1024,39 @@ export async function openSavedScan(id: string, pageNo?: number) {
   }
 }
 
+/** Saved scans as files: the photo or PDF together with everything read from it, to move to another device. */
+export const SCAN_EXT = '.mmscan';
+export const isScanFile = (name: string) => name.toLowerCase().endsWith(SCAN_EXT);
+
+/** A saved scan as one file (a zip holding the record, the readings and the original). */
+export async function exportSavedScan(id: string): Promise<{ blob: Blob; name: string }> {
+  const got = await getScan(id);
+  if (!got) throw new Error('This scan is no longer saved');
+  const { zipSync, strToU8 } = await import('fflate');
+  const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
+    'scan.json': strToU8(JSON.stringify({ format: 1, app: 'MobileMining', scan: got.scan, pages: got.pages })),
+  };
+  // The photo / PDF is compressed already: stored as it is.
+  if (got.file) files.original = [new Uint8Array(await got.file.arrayBuffer()), { level: 0 }];
+  const blob = new Blob([zipSync(files) as BlobPart], { type: 'application/octet-stream' });
+  return { blob, name: `${got.scan.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'scan'}${SCAN_EXT}` };
+}
+
+/** Adds a scan from an exported file to the saved scans (replacing the same scan if it is there) and returns its id. */
+export async function importScanFile(file: Blob): Promise<string> {
+  const { unzipSync, strFromU8 } = await import('fflate');
+  let entries: Record<string, Uint8Array>;
+  try { entries = unzipSync(new Uint8Array(await file.arrayBuffer())); } catch { throw new Error('Not a saved scan file'); }
+  if (!entries['scan.json']) throw new Error('Not a saved scan file');
+  const data = JSON.parse(strFromU8(entries['scan.json'])) as { format: number; scan: SavedScan; pages: Record<number, PageSnap> };
+  if (data.format !== 1 || !data.scan?.id || !data.scan.kind) throw new Error('This scan file was made by a newer version');
+  const original = entries.original ? new Blob([entries.original as BlobPart], { type: data.scan.kind === 'pdf' ? 'application/pdf' : 'image/jpeg' }) : undefined;
+  if (data.scan.kind !== 'text' && !original) throw new Error('The scan file is incomplete');
+  await putScan({ ...data.scan, opened: Date.now() }, original, data.pages ?? {});
+  await refreshSavedScans();
+  return data.scan.id;
+}
+
 export async function removeSavedScan(id: string) {
   await deleteScan(id);
   await refreshSavedScans();

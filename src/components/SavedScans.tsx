@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
-import { openSavedScan, removeSavedScan, saveCurrentScan } from '../scanActions';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { saveFile } from '../lib/native';
+import { exportSavedScan, openSavedScan, removeSavedScan, saveCurrentScan, SCAN_EXT } from '../scanActions';
 import { savedOpen, savedScans, refreshSavedScans, scan, showToast } from '../store';
 
 export const fmtSize = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
@@ -84,27 +85,55 @@ export function SavedScans({ inline }: { inline?: boolean }) {
   );
 }
 
-/** The saved scans on the start screen: one line each, a tap opens it. */
+/**
+ * The saved scans on the start screen: one line each. A tap opens it; a long press (or right
+ * click) offers the rest: open, export as a file, delete.
+ */
 export function SavedStrip() {
   const [busy, setBusy] = useState<string | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
   useEffect(() => { void refreshSavedScans(); }, []);
   const list = savedScans.value;
   if (!list.length) return null;
-  const open = async (id: string) => {
+  const run = async (id: string, fn: () => Promise<unknown>) => {
     setBusy(id);
-    try { await openSavedScan(id); } catch (e) { showToast(String((e as Error).message ?? e), 'error'); } finally { setBusy(null); }
+    try { await fn(); } catch (e) { showToast(String((e as Error).message ?? e), 'error'); } finally { setBusy(null); }
   };
+  const open = (id: string) => run(id, () => openSavedScan(id));
+  const start = (id: string) => { press.current.fired = false; press.current.timer = setTimeout(() => { press.current.fired = true; setMenu(id); }, 550); };
+  const cancel = () => { if (press.current.timer) clearTimeout(press.current.timer); press.current.timer = null; };
+  const chosen = list.find((x) => x.id === menu);
   return (
-    <ul class="saved-strip" data-testid="saved-strip">
-      {list.map((x) => (
-        <li key={x.id}>
-          <button disabled={busy !== null} onClick={() => open(x.id)} data-testid="saved-row">
-            {x.thumb ? <img src={x.thumb} alt="" /> : <span class="thumb" lang="ja">{(x.text ?? '').slice(0, 2)}</span>}
-            <span class="name">{x.name}</span>
-            <span class="muted small">{busy === x.id ? 'Opening…' : x.kind === 'pdf' ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul class="saved-strip" data-testid="saved-strip">
+        {list.map((x) => (
+          <li key={x.id}>
+            <button
+              disabled={busy !== null} data-testid="saved-row"
+              onPointerDown={() => start(x.id)} onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
+              onContextMenu={(e) => { e.preventDefault(); cancel(); press.current.fired = true; setMenu(x.id); }}
+              onClick={() => { if (press.current.fired) { press.current.fired = false; return; } void open(x.id); }}
+            >
+              {x.thumb ? <img src={x.thumb} alt="" draggable={false} /> : <span class="thumb" lang="ja">{(x.text ?? '').slice(0, 2)}</span>}
+              <span class="name">{x.name}</span>
+              <span class="muted small">{busy === x.id ? '…' : x.kind === 'pdf' ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {chosen && (
+        <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && setMenu(null)}>
+          <div class="sheet scan-menu" data-testid="scan-menu">
+            <div class="sheet-head"><h2>{chosen.name}</h2></div>
+            <p class="muted small">{fmtSize(chosen.size)}{chosen.kind === 'pdf' ? ` · ${chosen.readPages?.length ?? 0}/${chosen.pageCount} pages read` : ''}</p>
+            <button class="button" onClick={() => { setMenu(null); void open(chosen.id); }} data-testid="menu-open">Open</button>
+            <button class="button" onClick={() => { setMenu(null); void run(chosen.id, async () => { const f = await exportSavedScan(chosen.id); await saveFile(f.blob, f.name); }); }} data-testid="menu-export">Export as a file ({SCAN_EXT})</button>
+            <button class="button danger" onClick={() => { if (confirm(`Delete “${chosen.name}”?`)) { setMenu(null); void run(chosen.id, () => removeSavedScan(chosen.id)); } }} data-testid="menu-delete">Delete</button>
+            <button class="button link" onClick={() => setMenu(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

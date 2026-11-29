@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
-import { ensureOcrEngine, openImage, openPdfFile, openText, textDoc } from '../scanActions';
+import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, SCAN_EXT, textDoc } from '../scanActions';
 import { lookupAt, patternSearch } from '../dictionaries';
 import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
@@ -25,7 +25,11 @@ const sourceName = (f: File) => {
   const base = f.name.replace(/\.[a-z0-9]+$/i, '');
   return /^(jpe?g|img|image|pxl|dsc|dcim|photo|screenshot|mvimg|[0-9a-f-]{20,})?[\s_\-.\d]*$/i.test(base) ? '' : base;
 };
-const openFile = (f: File) => (isPdf(f) ? openPdfFile(f, f.name.replace(/\.pdf$/i, '')) : openImage(f, sourceName(f)));
+const openFile = async (f: File) => {
+  // A scan exported earlier (or on another device) joins the saved scans and opens as it was left.
+  if (isScanFile(f.name)) return openSavedScan(await importScanFile(f));
+  return isPdf(f) ? openPdfFile(f, f.name.replace(/\.pdf$/i, '')) : openImage(f, sourceName(f));
+};
 
 const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const toKatakana = (h: string) => h.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
@@ -135,7 +139,7 @@ export function CaptureView() {
     };
     const onDrop = (e: DragEvent) => {
       const f = e.dataTransfer?.files?.[0];
-      if (f && (f.type.startsWith('image/') || isPdf(f))) { e.preventDefault(); openFile(f); }
+      if (f && (f.type.startsWith('image/') || isPdf(f) || isScanFile(f.name))) { e.preventDefault(); void openFile(f); }
     };
     const onDragOver = (e: DragEvent) => e.preventDefault();
     window.addEventListener('paste', onPaste);
@@ -192,10 +196,10 @@ export function CaptureView() {
 
       <div class="capture-buttons">
         <button class="big-button" onClick={() => cameraRef.current?.click()} title="Camera" aria-label="Take a photo" data-testid="camera-button"><CameraIcon /></button>
-        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /></button>
+        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · {SCAN_EXT}</span></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
-      <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf" hidden onChange={onFile} data-testid="file-input" />
+      <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},application/octet-stream,application/zip`} hidden onChange={onFile} data-testid="file-input" />
 
       <SavedStrip />
 
