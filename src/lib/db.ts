@@ -194,6 +194,14 @@ export async function installDictionaries(base: string, onProgress: InstallProgr
 
 // --- Lookup ----------------------------------------------------------------------------------
 
+/** Built-in dictionary entries by id, in the order asked for. */
+export async function entriesById(ids: number[]): Promise<Entry[]> {
+  const db = await openDb();
+  const store = db.transaction('terms').objectStore('terms');
+  const got = await Promise.all(ids.map((id) => promisify(store.get(id)) as Promise<Entry | undefined>));
+  return got.filter((e): e is Entry => !!e);
+}
+
 /** Looks up many keys in one transaction. */
 export async function lookupKeys(keys: string[]): Promise<Map<string, Entry[]>> {
   const db = await openDb();
@@ -265,7 +273,8 @@ export interface PageSnap {
 export interface SavedScan {
   id: string;
   name: string;
-  kind: 'image' | 'pdf' | 'text';
+  /** 'album': several photos taken as one document (multi-scan). */
+  kind: 'image' | 'pdf' | 'text' | 'album';
   created: number;
   opened: number;
   /** Bytes used (photo or PDF plus the readings). */

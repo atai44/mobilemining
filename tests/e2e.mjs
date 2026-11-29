@@ -889,6 +889,12 @@ await shot('09-mined');
   await page.waitForFunction(() => document.querySelector('[data-testid=search-results] .popup-nav')?.textContent.includes('としょかん'), null, { timeout: 10_000 }).catch(() => {});
   const romaji = await page.$eval('[data-testid=search-results]', (e) => e.innerText).catch(() => '');
   check(romaji.includes('図書館') && romaji.includes('library'), `romaji typed in the search box finds the word (${romaji.replace(/\s+/g, ' ').slice(0, 60)})`);
+  // An English word finds the Japanese entries whose definition it is
+  await page.fill('[data-testid=search-input]', 'library');
+  await page.waitForFunction(() => /図書館/.test(document.querySelector('[data-testid=search-results]')?.textContent ?? ''), null, { timeout: 20_000 }).catch(() => {});
+  const eng = await page.$$eval('[data-testid=search-results] .entry .headword', (e) => e.slice(0, 4).map((x) => x.textContent));
+  check(eng.some((h) => h.startsWith('図書館')), `an English word finds its Japanese entries (${eng.join(' ')})`);
+  await page.fill('[data-testid=search-input]', '');
   // Patterns list the words they match: wildcards, and kanji described by their parts
   const pat = async (q) => {
     await page.fill('[data-testid=search-input]', q);

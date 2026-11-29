@@ -355,6 +355,18 @@ function buildResult(e: Entry, term: string, source: string, length: number, rea
   };
 }
 
+/** Dictionary entries as lookup results under their main form (for searches that find entries, not text). */
+export function entryResults(entries: Entry[]): TermResult[] {
+  const out: TermResult[] = [];
+  for (const e of entries) {
+    const term = (e.k[0] ?? e.r[0])?.t;
+    if (!term) continue;
+    const r = buildResult(e, term, term, Array.from(term).length, []);
+    if (r) { const { matchedKanji: _m, ...rest } = r; out.push({ ...rest, span: rest.length }); }
+  }
+  return out;
+}
+
 // --- Sentence extraction ---------------------------------------------------------------------
 
 const SENTENCE_END = new Set(Array.from('。！？!?…\n'));

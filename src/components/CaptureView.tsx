@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view, type Scan } from '../store';
 import { installStarterDictionaries } from '../dictionaries';
 import { ensureOcrEngine, importScanFile, isScanFile, openImage, openPdfFile, openSavedScan, openText, SCAN_EXT, textDoc } from '../scanActions';
-import { lookupAt, patternSearch } from '../dictionaries';
+import { englishSearch, lookupAt, patternSearch } from '../dictionaries';
 import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
 import { Popup } from './Popup';
 import { SavedStrip } from './SavedScans';
+import { MultiScan } from './MultiScan';
 import { MineSheet } from './MineSheet';
 import { isAndroid } from '../lib/anki';
 import { isNative, readClipboardText } from '../lib/native';
@@ -35,18 +36,25 @@ const JA = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const toKatakana = (h: string) => h.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
 
 /** Looks a search up: Japanese as typed; romaji as kana. `whole` says one entry covers all of it. */
-async function search(query: string): Promise<{ doc: Scan; results: TermResult[]; whole: boolean }> {
+async function search(query: string, english = false): Promise<{ doc: Scan; results: TermResult[]; whole: boolean; english?: boolean }> {
   const text = query.trim();
-  const kana = romajiToHiragana(text);
-  for (const t of kana ? [kana, toKatakana(kana)] : [text]) {
-    const doc = textDoc(t);
-    const results = await lookupAt(doc.text, 0);
-    if (results.length || !kana || t !== kana) {
-      const span = results[0] ? results[0].span ?? results[0].length : 0;
-      return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+  const latin = !JA.test(text) && /[a-z]/i.test(text);
+  if (!english) {
+    // Japanese as typed, or romaji read as hiragana and then katakana.
+    const kana = romajiToHiragana(text);
+    for (const t of kana ? [kana, toKatakana(kana)] : [text]) {
+      const doc = textDoc(t);
+      const results = await lookupAt(doc.text, 0);
+      if (results.length) {
+        const span = results[0].span ?? results[0].length;
+        return { doc, results, whole: !doc.text.some((c, i) => i >= span && JA.test(c)) };
+      }
     }
+    if (!latin) return { doc: textDoc(text), results: [], whole: false };
   }
-  return { doc: textDoc(text), results: [], whole: false };
+  // Latin letters that aren't a Japanese word: searched for in the English definitions.
+  const results = await englishSearch(text);
+  return { doc: textDoc(results[0]?.expression ?? text), results, whole: true, english: true };
 }
 
 const CameraIcon = () => (
@@ -75,8 +83,13 @@ export function CaptureView() {
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [found, setFound] = useState<{ query: string; doc: Scan; results: TermResult[] } | null>(null);
+  const [found, setFound] = useState<{ query: string; doc: Scan; results: TermResult[]; english?: boolean } | null>(null);
+  // Romaji that is also an English word ("same", "hate"): the English reading is one tap away.
+  const [asEnglish, setAsEnglish] = useState(false);
   const [mine, setMine] = useState<TermResult | null>(null);
+  const [multi, setMulti] = useState(false);
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  const endHold = () => { if (hold.current.timer) clearTimeout(hold.current.timer); hold.current.timer = null; };
   // A pattern (*通*, <氵>…) lists the words it matches; tapping one looks it up, and the pattern
   // stays one tap away.
   const [listed, setListed] = useState<{ query: string; matches: string[]; more: boolean; error?: string } | null>(null);
@@ -94,14 +107,14 @@ export function CaptureView() {
           if (!stale) { setFound(null); setFromPattern(''); setListed({ query: q, ...r }); }
           return;
         }
-        const r = await search(q);
-        if (!stale) { setListed(null); setFound({ query: q, doc: r.doc, results: r.results }); }
+        const r = await search(q, asEnglish);
+        if (!stale) { setListed(null); setFound({ query: q, doc: r.doc, results: r.results, english: r.english }); }
       } catch (e) {
         if (!stale) showToast(String((e as Error).message ?? e), 'error');
       }
     }, isPattern(q) ? 350 : 160);
     return () => { stale = true; clearTimeout(t); };
-  }, [query]);
+  }, [query, asEnglish]);
 
   // A single word is looked up here; anything longer opens on the Read tab to pick words from.
   const openOrSearch = async (text: string) => {
@@ -164,7 +177,7 @@ export function CaptureView() {
         <input
           ref={inputRef} type="search" lang="ja" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
           placeholder="Search" aria-label="Search the dictionary" value={query}
-          onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+          onInput={(e) => { setAsEnglish(false); setQuery((e.target as HTMLInputElement).value); }}
           onPaste={(e) => {
             // Pasting a sentence into the empty box opens it for reading, like the clipboard button.
             const t = e.clipboardData?.getData('text') ?? '';
@@ -183,6 +196,9 @@ export function CaptureView() {
           </div>
         </div>
       )}
+      {found && !JA.test(found.query) && /[a-z]/i.test(found.query) && (found.english ? asEnglish : true) && (
+        <button class="button link" onClick={() => setAsEnglish(!asEnglish)} data-testid="english-toggle">{asEnglish ? `Japanese “${found.query}”` : `English “${found.query}”`}</button>
+      )}
       {found && fromPattern && <button class="button link" onClick={() => setQuery(fromPattern)} data-testid="pattern-back">← {fromPattern}</button>}
       {found && (
         <div class="search-results" data-testid="search-results">
@@ -195,12 +211,22 @@ export function CaptureView() {
       {mine && found && <MineSheet req={{ result: mine, index: 0 }} doc={found.doc} onClose={() => setMine(null)} />}
 
       <div class="capture-buttons">
-        <button class="big-button" onClick={() => cameraRef.current?.click()} title="Camera" aria-label="Take a photo" data-testid="camera-button"><CameraIcon /></button>
+        {/* A tap takes one photo with the system camera; holding opens the camera for several pages in a row */}
+        <button
+          class="big-button" title="Camera" aria-label="Take a photo (hold for several pages)" data-testid="camera-button"
+          onPointerDown={() => { hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; setMulti(true); }, 550); }}
+          onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold}
+          onContextMenu={(e) => { e.preventDefault(); endHold(); hold.current.fired = true; setMulti(true); }}
+          onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } cameraRef.current?.click(); }}
+        >
+          <CameraIcon /><span class="big-hint">hold: several pages</span>
+        </button>
         <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · {SCAN_EXT}</span></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
       <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},application/octet-stream,application/zip`} hidden onChange={onFile} data-testid="file-input" />
 
+      {multi && <MultiScan onClose={() => setMulti(false)} />}
       <SavedStrip />
 
       <OcrCard />

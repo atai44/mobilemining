@@ -1,9 +1,9 @@
 // App-level dictionary wiring: which dictionaries are installed/enabled, in what order, and the
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
-import { getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
+import { entriesById, getMeta, installDictionaries, lookupKeys, openDb, setMeta, type InstallProgress } from './lib/db';
 import { dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
-import { BUILTIN_DICT, findAround, findTerms, type TermResult } from './lib/lookup';
+import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_JMDICT, syncDictionaryList } from './lib/settings';
 import { applyDictionaryStyles, cachedDictionaries, invalidateDictionaryCache, lookupTermMeta, lookupYTerms } from './lib/yomitan/query';
 import type { DictionaryRecord } from './lib/yomitan/types';
@@ -143,4 +143,44 @@ export async function resetHeadwords(): Promise<void> {
 export async function patternSearch(query: string, limit = 200): Promise<{ matches: string[]; more: boolean }> {
   const data = await loadPatternData();
   return searchHeadwords(compilePattern(query, data.parts), data.headwords, limit);
+}
+
+// --- Searching in English ----------------------------------------------------------------------
+
+let englishText: Promise<string> | null = null;
+/**
+ * Entries of the built-in dictionary whose definitions contain the English word(s), best first:
+ * the word as a whole definition ("to eat" for eat) before it inside a longer one, common
+ * words before rare ones. The definitions are searched as plain text, loaded on first use.
+ */
+export async function englishSearch(query: string, limit = 30): Promise<TermResult[]> {
+  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (q.length < 2) return [];
+  englishText ??= fetchDict('english.txt').then((r) => r.text());
+  englishText.catch(() => { englishText = null; });
+  const text = await englishText;
+  const re = new RegExp(`(?<![a-z])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, 'gi');
+  const hits: { id: number; score: number }[] = [];
+  let lastLine = -1;
+  for (let m = re.exec(text), order = 0; m && hits.length < 600; m = re.exec(text)) {
+    const start = text.lastIndexOf('\n', m.index) + 1;
+    if (start === lastLine) continue;
+    lastLine = start;
+    let end = text.indexOf('\n', m.index);
+    if (end < 0) end = text.length;
+    const tab = text.indexOf('\t', start);
+    let best = 0;
+    text.slice(tab + 1, end).toLowerCase().split(' | ').forEach((sense, si) => {
+      for (const gloss of sense.split('; ')) {
+        const g = gloss.replace(/\s*\([^)]*\)/g, '').trim();
+        const s = g === q || g === `to ${q}` || g === `a ${q}` || g === `the ${q}` ? 100 : g.startsWith(`${q} `) || g.endsWith(` ${q}`) ? 45 : g.includes(q) ? 20 : 0;
+        best = Math.max(best, s - Math.min(si, 5) * 6);
+      }
+    });
+    // The file is in order of how common entries are: earlier lines win ties.
+    hits.push({ id: Number(text.slice(start, tab)), score: best * 1000 - order++ });
+    re.lastIndex = end;
+  }
+  hits.sort((a, b) => b.score - a.score);
+  return entryResults(await entriesById(hits.slice(0, limit).map((h) => h.id)));
 }

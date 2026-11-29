@@ -8,6 +8,7 @@
 //   Jiten frequency  -> public/dict/freq.zip        (word frequency ranks, as a Yomitan dictionary)
 //   KRADFILE-u       -> public/dict/kanji-parts.json (components and stroke counts, for pattern search)
 //                    -> public/dict/headwords.txt    (every headword and reading, commonest first)
+//                    -> public/dict/english.txt      (definitions as text, for searching in English)
 //
 // Sources are the official EDRDG files and Kanjium's pitch accent list (all CC BY-SA 4.0).
 // They are cached in .cache/.
@@ -222,6 +223,19 @@ async function buildParts(kanji) {
   return { file: 'kanji-parts.json', size: Buffer.byteLength(json), count: lines.length };
 }
 
+/**
+ * English search: one line per entry, "id<TAB>gloss; gloss | gloss…" (senses apart with |), the
+ * commonest entries first. Searched as text on the device, like grep.
+ */
+async function buildEnglish(entries) {
+  const rank = (e) => Math.min(...[...e.k, ...e.r].map((f) => f.p ?? 1000)) - ([...e.k, ...e.r].some((f) => f.c) ? 2000 : 0);
+  const lines = [...entries].sort((a, b) => rank(a) - rank(b)).map((e) => `${e.id}\t${e.s.map((s) => s.g.join('; ')).join(' | ').replace(/[\t\n]/g, ' ')}`);
+  const text = lines.join('\n');
+  await writeFile(join(outDir, 'english.txt'), text);
+  console.log(`English index: ${lines.length} entries (${(Buffer.byteLength(text) / 1e6).toFixed(1)} MB)`);
+  return { file: 'english.txt', size: Buffer.byteLength(text), count: lines.length };
+}
+
 /** Every headword and reading in JMdict, one per line, the commonest entries first. */
 async function buildHeadwords(entries) {
   const rank = (e) => Math.min(...[...e.k, ...e.r].map((f) => f.p ?? 1000)) - ([...e.k, ...e.r].some((f) => f.c) ? 2000 : 0);
@@ -303,11 +317,12 @@ await writeFile(join(outDir, 'tags.json'), JSON.stringify(tags));
 // Pattern search data is an extra too.
 const parts = await buildParts(kanji).catch((e) => { console.warn(`No kanji parts: ${e.message}`); return null; });
 const headwords = await buildHeadwords(entries);
+const english = await buildEnglish(entries);
 const freq = await buildFreq(version).catch((e) => { console.warn(`No frequency dictionary: ${e.message}`); return null; });
 const pitch = await buildPitch(version).catch((e) => { console.warn(`No pitch dictionary: ${e.message}`); return null; });
 await writeFile(
   join(outDir, 'manifest.json'),
-  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(freq ? { freq } : {}), ...(parts ? { parts } : {}), headwords } }, null, 1),
+  JSON.stringify({ version, files: { jmdict: { file: 'jmdict.json.gz', size: jm.length, count: entries.length }, kanjidic: { file: 'kanjidic.json.gz', size: kd.length, count: kanji.length }, ...(pitch ? { pitch } : {}), ...(freq ? { freq } : {}), ...(parts ? { parts } : {}), headwords, english } }, null, 1),
 );
 console.log(`Wrote jmdict.json.gz (${(jm.length / 1e6).toFixed(1)} MB), kanjidic.json.gz (${(kd.length / 1e6).toFixed(1)} MB)`);
 

@@ -61,7 +61,7 @@ export function SavedScans({ inline }: { inline?: boolean }) {
               <div class="saved-name">{x.name}</div>
               <div class="muted small">
                 {new Date(x.opened).toLocaleDateString()} · {fmtSize(x.size)}
-                {x.kind === 'pdf' && ` · p.${x.page}/${x.pageCount}`}
+                {x.pageCount > 1 && ` · p.${x.page}/${x.pageCount}`}
               </div>
               <div class="row">
                 <button class="button small" disabled={busy !== null} onClick={() => run(x.id, async () => { await openSavedScan(x.id); close(); })} data-testid="saved-open">
@@ -117,7 +117,7 @@ export function SavedStrip() {
             >
               {x.thumb ? <img src={x.thumb} alt="" draggable={false} /> : <span class="thumb" lang="ja">{(x.text ?? '').slice(0, 2)}</span>}
               <span class="name">{x.name}</span>
-              <span class="muted small">{busy === x.id ? '…' : x.kind === 'pdf' ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+              <span class="muted small">{busy === x.id ? '…' : x.pageCount > 1 ? `p.${x.page}/${x.pageCount}` : new Date(x.opened).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
             </button>
           </li>
         ))}
@@ -126,7 +126,7 @@ export function SavedStrip() {
         <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && setMenu(null)}>
           <div class="sheet scan-menu" data-testid="scan-menu">
             <div class="sheet-head"><h2>{chosen.name}</h2></div>
-            <p class="muted small">{fmtSize(chosen.size)}{chosen.kind === 'pdf' ? ` · ${chosen.readPages?.length ?? 0}/${chosen.pageCount} pages read` : ''}</p>
+            <p class="muted small">{fmtSize(chosen.size)}{chosen.pageCount > 1 ? ` · ${chosen.readPages?.length ?? 0}/${chosen.pageCount} pages read` : ''}</p>
             <button class="button" onClick={() => { setMenu(null); void open(chosen.id); }} data-testid="menu-open">Open</button>
             <button class="button" onClick={() => { setMenu(null); void run(chosen.id, async () => { const f = await exportSavedScan(chosen.id); await saveFile(f.blob, f.name); }); }} data-testid="menu-export">Export as a file ({SCAN_EXT})</button>
             <button class="button danger" onClick={() => { if (confirm(`Delete “${chosen.name}”?`)) { setMenu(null); void run(chosen.id, () => removeSavedScan(chosen.id)); } }} data-testid="menu-delete">Delete</button>

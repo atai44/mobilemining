@@ -593,3 +593,15 @@ select { max-width: 100%; min-width: 0; }
 .saved-strip button { -webkit-touch-callout: none; user-select: none; }
 
 .diag { margin: 8px 0 0; padding: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 0.72rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Multi-scan: the camera over everything, a count, and three buttons */
+.multiscan { position: fixed; inset: 0; z-index: 70; background: #000; display: flex; flex-direction: column; }
+.multiscan video, .multiscan img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+.multiscan video.hidden { display: none; }
+.multiscan-count { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); padding: 4px 10px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 0.85rem; border-radius: 2px; }
+.multiscan-bar { display: flex; align-items: center; justify-content: space-around; gap: 10px; padding: 14px 12px calc(14px + env(safe-area-inset-bottom)); background: #111; }
+.multiscan-bar .button { min-width: 92px; min-height: 48px; }
+.shutter { width: 68px; height: 68px; border-radius: 50%; border: 4px solid #fff; background: #ddd; cursor: pointer; }
+.shutter:active { background: #999; }
+.multiscan-error { margin: auto; padding: 24px; color: #fff; text-align: center; }
+.capture-buttons .big-button { -webkit-touch-callout: none; user-select: none; }

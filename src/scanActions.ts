@@ -214,6 +214,8 @@ async function prefetchPdf(n: number) {
 function trimPdfPages() {
   while (pdfPages.size > MAX_PDF_PAGES) {
     const [k, st] = pdfPages.entries().next().value!;
+    // A page put away keeps what was read from it.
+    if (read(st.page)) (pdf ?? album)?.snaps.set(k, snapOf(st.page, st.scan));
     dropStash(st);
     pdfPages.delete(k);
   }
@@ -408,6 +410,7 @@ export async function findInPdf(query: string, onProgress?: (page: number, pages
 }
 
 export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: string; snaps: Map<number, PageSnap>; page: number }) {
+  album = null;
   page.session?.cancel();
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
@@ -430,8 +433,110 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   }
 }
 
+// --- Multi-scan: several photos as one document ---------------------------------------------------
+
+/** The open album: its photos (JPEG), the pages read so far, and pages being read in the background. */
+let album: { name: string; ref: string; pages: Blob[]; snaps: Map<number, PageSnap>; reading: Map<number, Promise<void>> } | null = null;
+let albumBusy = false;
+
+/** Starts a new album (multi-scan). Photos are added with addAlbumPage and it is opened with openAlbum. */
+export function startAlbum(name = '', saved?: { ref: string; pages: Blob[]; snaps: Map<number, PageSnap> }) {
+  page.session?.cancel();
+  clearTurns();
+  clearPdfPages();
+  void pdf?.doc.cleanup();
+  pdf = null;
+  album = { name: name || new Date().toLocaleString(), ref: saved?.ref ?? newRef(), pages: saved?.pages ?? [], snaps: saved?.snaps ?? new Map(), reading: new Map() };
+}
+
+/** Adds a photo to the album; it is read in the background while more are taken. Returns how many pages there are. */
+export function addAlbumPage(photo: Blob): number {
+  if (!album) startAlbum();
+  album!.pages.push(photo);
+  void readAlbumPages();
+  return album!.pages.length;
+}
+
+export const albumPageCount = () => album?.pages.length ?? 0;
+
+/** Reads the album's unread pages one after another, keeping only what was read (not the big pictures). */
+async function readAlbumPages() {
+  if (albumBusy || !album || settings.value.ocr.engine !== 'local') return;
+  albumBusy = true;
+  const al = album;
+  try {
+    for (let n = 1; n <= al.pages.length; n++) {
+      if (album !== al) return;
+      if (al.snaps.has(n) || al.reading.has(n) || scan.value?.doc?.page === n && scan.value.ref === al.ref) continue;
+      const job = (async () => {
+        const canvas = await toCanvas(al.pages[n - 1]);
+        await ensureOcrEngine();
+        const sess = new OcrSession(canvas, { ...settings.value.ocr }, () => {});
+        await sess.ready;
+        await new Promise<void>((done) => { const t = setInterval(() => { if (sess.finished || sess.cancelled || sess.error || album !== al) { clearInterval(t); done(); } }, 150); });
+        if (album !== al) { sess.cancel(); return; }
+        if (sess.finished) {
+          const pg = freshPage();
+          pg.session = sess;
+          al.snaps.set(n, snapOf(pg, blankScan(null, null, '')));
+        }
+      })().catch((e) => console.warn('album page', n, e)).finally(() => { al.reading.delete(n); });
+      al.reading.set(n, job);
+      await job;
+    }
+  } finally {
+    albumBusy = false;
+  }
+}
+
+/** Opens the album on the Read tab (at `pageNo`), as one document with a page for each photo. */
+export async function openAlbum(pageNo = 1) {
+  if (!album?.pages.length) return;
+  if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
+  scan.value = null;
+  opening.value = album.name;
+  view.value = 'scan';
+  try {
+    await showAlbumPage(pageNo);
+  } finally {
+    opening.value = null;
+  }
+}
+
+async function showAlbumPage(n: number) {
+  const al = album;
+  if (!al) return;
+  const pages = al.pages.length;
+  const num = Math.min(Math.max(1, n), pages);
+  const cur = scan.value?.doc?.page;
+  if (cur === num && scan.value?.ref === al.ref) return;
+  const left = takeCurrent();
+  if (left && cur && left.scan.ref === al.ref) pdfPages.set(cur, left);
+  else if (left) dropStash(left);
+  clearTurns();
+  const kept = pdfPages.get(num);
+  if (kept) { pdfPages.delete(num); restore(kept); return; }
+  // Being read in the background right now: wait for that instead of reading it twice.
+  await al.reading.get(num);
+  if (album !== al) return;
+  const canvas = await toCanvas(al.pages[num - 1]);
+  const url = URL.createObjectURL(al.pages[num - 1]);
+  pageDirection = null;
+  page.session?.cancel();
+  page = freshPage();
+  checkedOrientation.add(canvas);
+  scan.value = { ...blankScan(canvas, url, pages > 1 ? `${al.name} p.${num}` : al.name, al.ref), doc: { page: num, pages } };
+  view.value = 'scan';
+  trimPdfPages();
+  const snap = al.snaps.get(num);
+  if (snap) applySnap(snap);
+  else startAnalysis();
+  void readAlbumPages();
+}
+
 /** Shows page n of the open PDF: its own text when it has some, otherwise OCR. */
 export async function showPdfPage(n: number) {
+  if (album) return showAlbumPage(n);
   if (!pdf) return;
   const pages = pdf.doc.numPages;
   const num = Math.min(Math.max(1, n), pages);
@@ -473,6 +578,7 @@ export async function showPdfPage(n: number) {
 }
 
 export async function openImage(blob: Blob, source = '', saved?: { ref: string; snap?: PageSnap }) {
+  album = null;
   void pdf?.doc.cleanup();
   pdf = null;
   // Go to the Read tab at once: decoding a camera photo takes a moment on a phone.
@@ -506,6 +612,7 @@ export function textDoc(text: string): Scan {
 }
 
 export function openText(text: string, source = '', ref?: string) {
+  album = null;
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   page.session?.cancel();
   clearTurns();
@@ -969,7 +1076,18 @@ export async function saveCurrentScan(name?: string): Promise<SavedScan> {
       c.getContext('2d')!.drawImage(s.canvas, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', 0.7);
     })();
-    if (pdf && s.doc) {
+    if (album && s.doc && album.ref === s.ref) {
+      const pages: Record<number, PageSnap> = { ...Object.fromEntries(album.snaps) };
+      for (const [n, st] of pdfPages) if (read(st.page)) pages[n] = snapOf(st.page, st.scan);
+      if (read(page)) pages[s.doc.page] = snapOf(page, s);
+      // The photos travel as one file: a zip of them, stored as they are.
+      const { zipSync } = await import('fflate');
+      const entries: Record<string, [Uint8Array, { level: 0 }]> = {};
+      for (const [i, b] of album.pages.entries()) entries[`${i + 1}.jpg`] = [new Uint8Array(await b.arrayBuffer()), { level: 0 }];
+      file = new Blob([zipSync(entries) as BlobPart], { type: 'application/zip' });
+      rec = { ...base, name: album.name, kind: 'album', size: file.size + json(pages), thumb, page: s.doc.page, pageCount: album.pages.length };
+      saved = pages;
+    } else if (pdf && s.doc) {
       const pages: Record<number, PageSnap> = { ...Object.fromEntries(pdf.snaps) };
       for (const [n, st] of pdfPages) if (read(st.page)) pages[n] = snapOf(st.page, st.scan);
       if (read(page)) pages[s.doc.page] = snapOf(page, s);
@@ -1011,6 +1129,7 @@ async function keepReading() {
     const got = await getScan(s.ref);
     if (!got) return;
     if (pdf?.ref === s.ref) pdf.snaps.set(n, snap);
+    if (album?.ref === s.ref) album.snaps.set(n, snap);
     await putScan({ ...got.scan, size: got.scan.size + new Blob([JSON.stringify(snap)]).size }, undefined, { ...got.pages, [n]: snap });
     void refreshSavedScans();
   } catch (e) {
@@ -1028,7 +1147,13 @@ export async function openSavedScan(id: string, pageNo?: number) {
   void refreshSavedScans();
   if (rec.kind === 'text') { openText(rec.text ?? '', rec.name, rec.id); autoLookup.value = false; return; }
   if (!file) throw new Error('The saved file is missing');
-  if (rec.kind === 'pdf') {
+  if (rec.kind === 'album') {
+    const { unzipSync } = await import('fflate');
+    const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+    const photos = Object.keys(entries).sort((a, b) => parseInt(a) - parseInt(b)).map((k) => new Blob([entries[k] as BlobPart], { type: 'image/jpeg' }));
+    startAlbum(rec.name, { ref: rec.id, pages: photos, snaps: new Map(Object.entries(pages).map(([k, v]) => [Number(k), v])) });
+    await openAlbum(pageNo ?? rec.page);
+  } else if (rec.kind === 'pdf') {
     await openPdfFile(file, rec.name, { ref: rec.id, snaps: new Map(Object.entries(pages).map(([k, v]) => [Number(k), v])), page: pageNo ?? rec.page });
   } else {
     await openImage(file, rec.name, { ref: rec.id, snap: pages[1] });
@@ -1061,7 +1186,7 @@ export async function importScanFile(file: Blob): Promise<string> {
   if (!entries['scan.json']) throw new Error('Not a saved scan file');
   const data = JSON.parse(strFromU8(entries['scan.json'])) as { format: number; scan: SavedScan; pages: Record<number, PageSnap> };
   if (data.format !== 1 || !data.scan?.id || !data.scan.kind) throw new Error('This scan file was made by a newer version');
-  const original = entries.original ? new Blob([entries.original as BlobPart], { type: data.scan.kind === 'pdf' ? 'application/pdf' : 'image/jpeg' }) : undefined;
+  const original = entries.original ? new Blob([entries.original as BlobPart], { type: data.scan.kind === 'pdf' ? 'application/pdf' : data.scan.kind === 'album' ? 'application/zip' : 'image/jpeg' }) : undefined;
   if (data.scan.kind !== 'text' && !original) throw new Error('The scan file is incomplete');
   await putScan({ ...data.scan, opened: Date.now() }, original, data.pages ?? {});
   await refreshSavedScans();
