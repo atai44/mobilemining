@@ -86,7 +86,18 @@ export async function removeProfile(id: string) {
 // Dictionary files are downloaded from the site when the user asks, in the Android app too
 // (they are not packed into it).
 const SITE = 'https://atai44.github.io/mobilemining/';
-const BASE = isNative() ? SITE : new URL(import.meta.env.BASE_URL, location.href).href;
+const LOCAL = new URL(import.meta.env.BASE_URL, location.href).href;
+let basePromise: Promise<string> | null = null;
+/**
+ * Where dictionary files are fetched from: beside the app in a browser; from the site in the
+ * Android app, or beside the app if the site can't be reached (an older build that still
+ * carries them, or no connection).
+ */
+function dictBase(): Promise<string> {
+  if (!isNative()) return Promise.resolve(LOCAL);
+  basePromise ??= fetch(SITE + 'dict/manifest.json', { cache: 'no-cache', signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? SITE : LOCAL), () => LOCAL);
+  return basePromise;
+}
 /** Dictionaries shipped with the app besides JMdict: each is installed once, so deleting one sticks. */
 const EXTRAS = [
   { file: 'pitch.zip', key: 'mobilemining.pitchOffered', label: 'Pitch accents' },
@@ -103,11 +114,11 @@ export async function installStarterDictionaries(onProgress: InstallProgress): P
     for (const d of s.dictionaries) if (names.includes(d.name)) d.enabled = true;
   });
   if (settings.value.language === 'zh') {
-    if (dicts.value?.cedict?.v !== CEDICT_V) { await installCedict(BASE, onProgress); await refreshDicts(); back(BUILTIN_CEDICT); }
+    if (dicts.value?.cedict?.v !== CEDICT_V) { await installCedict(await dictBase(), onProgress); await refreshDicts(); back(BUILTIN_CEDICT); }
     return;
   }
   if (!dicts.value?.jmdict || !dicts.value?.kanjidic) {
-    await installDictionaries(BASE, onProgress);
+    await installDictionaries(await dictBase(), onProgress);
     await refreshDicts();
     back(BUILTIN_JMDICT, BUILTIN_KANJIDIC);
   }
@@ -116,7 +127,7 @@ export async function installStarterDictionaries(onProgress: InstallProgress): P
     try { offered = !!localStorage.getItem(x.key); } catch { /* ignore */ }
     if (offered) continue;
     try {
-      const res = await fetch(BASE + 'dict/' + x.file, { cache: 'no-cache' });
+      const res = await fetch((await dictBase()) + 'dict/' + x.file, { cache: 'no-cache' });
       if (!res.ok) continue; // not shipped with this build
       await importYomitanDictionary(await res.blob(), (stage, done, total) => onProgress(`${x.label}: ${stage}`, done, total));
       try { localStorage.setItem(x.key, '1'); } catch { /* ignore */ }
@@ -130,9 +141,21 @@ export async function installStarterDictionaries(onProgress: InstallProgress): P
 // --- Pattern search (wildcards, kanji by parts) -------------------------------------------------
 
 const HEADWORDS_KEY = 'headwords';
-const fetchDict = async (file: string) => {
-  const res = await fetch(BASE + 'dict/' + file);
-  if (!res.ok) throw new Error(`Pattern search data is missing (${file})`);
+/**
+ * A search data file (word lists, definitions as text). Kept on the device after the first
+ * download, so searching works without a connection from then on.
+ */
+const fetchDict = async (file: string): Promise<Response> => {
+  const url = (await dictBase()) + 'dict/' + file;
+  const store = typeof caches === 'undefined' ? null : await caches.open('mobilemining-search-data').catch(() => null);
+  // Kept per dictionary version: these files go with the dictionary that is installed.
+  const version = (file.startsWith('zh-') ? dicts.value?.cedict?.version : dicts.value?.jmdict?.version) ?? 'none';
+  const key = `${version}/${file}`;
+  const kept = await store?.match(key);
+  if (kept) return kept;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Search data is missing (${file})`);
+  await store?.put(key, res.clone()).catch(() => {});
   return res;
 };
 
