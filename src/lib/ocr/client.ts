@@ -160,14 +160,15 @@ class LocalEngine {
     const tall = det.height >= det.width;
     const long = tall ? det.height : det.width;
     // The detector's input sides are multiples of 32: so are the bands.
-    const k = Math.min(lanes.length, Math.floor(long / 256));
+    const tune = (globalThis as { __mmTune?: { bands?: number; margin?: number; minBand?: number } }).__mmTune ?? {};
+    const k = Math.min(lanes.length, tune.bands ?? 9, Math.floor(long / (tune.minBand ?? 256)));
     if (k < 2) {
       const m = await this.request<Extract<WorkerResponse, { type: 'detected' }>>({ type: 'detect', id: this.nextId++, det, width, height, opts }, [det.data.buffer]);
       return m.geoms;
     }
     // One band of the picture per worker, each with a margin of context on both sides; the
     // probability maps are stitched back together (margins dropped) and lines found on the whole.
-    const MARGIN = 96;
+    const MARGIN = tune.margin ?? 96;
     const cuts = Array.from({ length: k + 1 }, (_, i) => (i === k ? long : Math.round((long * i) / k / 32) * 32));
     const prob = new Float32Array(det.width * det.height);
     await Promise.all(lanes.slice(0, k).map(async (lane, i) => {
