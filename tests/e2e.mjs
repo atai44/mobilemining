@@ -1055,6 +1055,9 @@ await shot('09-mined');
   await toText();
   const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
   const words = marked.map((i) => pageText[i]).join('');
+  // The page's words were worked out when it was read, and are kept on the device
+  const keptSpans = await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('mobilemining'); r.onsuccess = () => { const q = r.result.transaction('meta').objectStore('meta').getAllKeys(); q.onsuccess = () => res(q.result.filter((k) => String(k).startsWith('spans:')).length); }; }));
+  check(keptSpans >= 1, `a page's new words are kept on the device (${keptSpans} page(s))`);
   // Hidden: holding a marked word counts it as known, and its mark goes away
   const held = page.locator('[data-testid=reader] span.unk', { hasText: '吾' }).first();
   const hb = await held.boundingBox();

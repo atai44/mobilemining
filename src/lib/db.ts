@@ -97,6 +97,13 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
   return promisify(db.transaction('meta').objectStore('meta').get(key)) as Promise<T | undefined>;
 }
 
+export async function delMeta(key: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').delete(key);
+  await txDone(tx);
+}
+
 export async function setMeta(key: string, value: unknown): Promise<void> {
   const db = await openDb();
   const tx = db.transaction('meta', 'readwrite');

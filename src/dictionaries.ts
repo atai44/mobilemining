@@ -87,10 +87,15 @@ const aliveY = (p: string[]) => prefixesAlive('yterms', ['expression', 'reading'
 const aliveBuiltin = (p: string[]) => prefixesAlive('terms', ['keys'], p);
 const aliveZh = (p: string[]) => prefixesAlive('zterms', ['keys'], p);
 
+/** Changes whenever lookups could give different results: another profile, or other dictionaries in use. */
+export function lookupSig(enabled = enabledDictionaries(), imported = new Set(installedDictionaries.value.map((d) => d.title).filter((t) => enabled.has(t)))): string {
+  return `${settings.value.profile}|${dicts.value?.jmdict ? 1 : 0}${dicts.value?.cedict?.v ?? 0}|${[...enabled].sort().join('\u0001')}|${[...imported].sort().join('\u0001')}`;
+}
+
 export async function lookupAt(text: string[], index: number): Promise<TermResult[]> {
   const enabled = enabledDictionaries();
   const imported = new Set(installedDictionaries.value.map((d) => d.title).filter((t) => enabled.has(t)));
-  const sig = `${settings.value.profile}|${dicts.value?.jmdict ? 1 : 0}${dicts.value?.cedict?.v ?? 0}|${[...enabled].sort().join('\u0001')}|${[...imported].sort().join('\u0001')}`;
+  const sig = lookupSig(enabled, imported);
   if (memo.sig !== sig) { forgetLookups(); memo.sig = sig; }
   const common = {
     yomitan: imported.size ? remembered('yomitan', (keys: string[]) => lookupYTerms(keys, imported), aliveY) : undefined,

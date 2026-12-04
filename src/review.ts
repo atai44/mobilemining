@@ -1,8 +1,8 @@
 // Checking a page against what is already in Anki: which words on it are new to the user.
 import { client, usesApi } from './lib/anki';
-import { getMeta, listNotes, setMeta } from './lib/db';
+import { delMeta, getMeta, listNotes, setMeta } from './lib/db';
 import type { TermResult } from './lib/lookup';
-import { enabledDictionaries, installedDictionaries, lookupAt, occurrenceFreqDicts } from './dictionaries';
+import { enabledDictionaries, installedDictionaries, lookupAt, lookupSig, occurrenceFreqDicts } from './dictionaries';
 import { knownRev, reviewFilter, settings } from './store';
 import { marksOf, type WordSpan } from './lib/marks';
 export { marksOf, type WordSpan };
@@ -147,24 +147,79 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
   return out;
 }
 
-// --- Marks kept per page ---------------------------------------------------------------------------
+// --- Words kept per page --------------------------------------------------------------------------
+// Cutting a page into words takes a second or two. It is done once per page: ahead of time when
+// the page is read, kept for the session, and kept on the device for when the page is opened again.
+// (Which of the words the user has is decided when the marks are drawn, so mining or reading
+// Anki again changes nothing here.)
 
-/** New-word marks worked out so far this session, by page: toggling, coming back to a page, or a page checked ahead of time costs nothing. */
-const marksCache = new Map<string, { text: string; spans: WordSpan[] }>();
-/** Changes whenever the range or the list read from Anki does: spans from before no longer apply. */
-let filterStamp = 0;
-let lastFilter: ReviewFilter | null = null;
-const stampOf = (f: ReviewFilter) => { if (f !== lastFilter) { lastFilter = f; filterStamp++; marksCache.clear(); } return filterStamp; };
+type Bounds = { min?: number; max?: number };
+interface KeptSpans { sig: string; text: string; spans: WordSpan[] }
+const spansCache = new Map<string, KeptSpans>();
+const inflight = new Map<string, Promise<WordSpan[] | null>>();
+const KEEP = 600;
+const spansKey = (pageKey: string) => `spans:${pageKey}`;
+const sigOf = (b: Bounds) => `${lookupSig()}|${b.min ?? ''}-${b.max ?? ''}`;
+/** Short stand-in for a page's text (kept instead of the text itself). */
+const digest = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `${t.length}:${h}`; };
+
+async function keepSpans(pageKey: string, rec: KeptSpans) {
+  try {
+    await setMeta(spansKey(pageKey), rec);
+    // The oldest pages are forgotten.
+    const index = ((await getMeta<string[]>('spansIndex')) ?? []).filter((k) => k !== pageKey);
+    index.push(pageKey);
+    for (const old of index.splice(0, Math.max(0, index.length - KEEP))) await delMeta(spansKey(old));
+    await setMeta('spansIndex', index);
+  } catch (e) { console.warn('new words', e); }
+}
+
+async function spansFor(pageKey: string, text: string[], bounds: Bounds, stale: () => boolean): Promise<{ spans: WordSpan[]; cached: boolean } | null> {
+  const sig = sigOf(bounds), dg = digest(text.join(''));
+  const fits = (r: KeptSpans | undefined) => !!r && r.sig === sig && r.text === dg;
+  const hit = spansCache.get(pageKey);
+  if (fits(hit)) return { spans: hit!.spans, cached: true };
+  const id = `${pageKey}|${sig}|${dg}`;
+  // Already being worked out (ahead of time, usually): wait for that.
+  const running = inflight.get(id);
+  if (running) { const spans = await running; return spans ? { spans, cached: false } : null; }
+  const kept = await getMeta<KeptSpans>(spansKey(pageKey)).catch(() => undefined);
+  if (fits(kept)) { spansCache.set(pageKey, kept!); return { spans: kept!.spans, cached: true }; }
+  const job = (async () => {
+    const filter: ReviewFilter = { known: new Set(), ...bounds };
+    const spans = await unknownSpans(text, filter, stale);
+    if (stale() || sigOf(bounds) !== sig) return null;
+    if (spansCache.size > 300) spansCache.delete(spansCache.keys().next().value!);
+    const rec = { sig, text: dg, spans };
+    spansCache.set(pageKey, rec);
+    void keepSpans(pageKey, rec);
+    return spans;
+  })().finally(() => inflight.delete(id));
+  inflight.set(id, job);
+  const spans = await job;
+  return spans ? { spans, cached: false } : null;
+}
 
 /** The characters of `text` that belong to words the user doesn't have (and which word each belongs to); remembered under `pageKey`. */
 export async function unknownMarksFor(pageKey: string, text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ marks: Set<number>; words: Map<number, string>; cached: boolean } | null> {
-  const key = `${stampOf(filter)}|${pageKey}`;
-  const joined = text.join('');
-  const hit = marksCache.get(key);
-  if (hit && hit.text === joined) return { ...marksOf(hit.spans, filter.known), cached: true };
-  const spans = await unknownSpans(text, filter, stale);
-  if (stale()) return null;
-  if (marksCache.size > 200) marksCache.delete(marksCache.keys().next().value!);
-  marksCache.set(key, { text: joined, spans });
-  return { ...marksOf(spans, filter.known), cached: false };
+  const res = await spansFor(pageKey, text, { min: filter.min, max: filter.max }, stale);
+  if (!res || stale()) return null;
+  return { ...marksOf(res.spans, filter.known), cached: res.cached };
+}
+
+/** Whether the user uses New words (it has been on before): pages are then prepared ahead of time. */
+let used: boolean | null = null;
+async function usesNewWords() {
+  if (reviewFilter.value) used = true;
+  return (used ??= !!(await getMeta(knownKey()).catch(() => undefined)));
+}
+let warming: Promise<unknown> = Promise.resolve();
+/** A page was read: work out its words now, one page at a time, so New words shows at once. */
+export function prepareNewWords(pageKey: string, text: string[]) {
+  if (!text.length) return;
+  warming = warming.then(async () => {
+    if (!(await usesNewWords())) return;
+    const { min, max } = settings.value.review;
+    await spansFor(pageKey, text, { min: min > 0 ? min : undefined, max: max > 0 ? max : undefined }, () => false);
+  }).catch((e) => console.warn('new words', e));
 }

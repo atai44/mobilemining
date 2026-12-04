@@ -15,7 +15,7 @@ import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
 import { AddPageIcon, CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
-import { addKnown, cachedKnownWords, knownWords, unknownMarksFor } from '../review';
+import { addKnown, cachedKnownWords, knownWords, prepareNewWords, unknownMarksFor } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -62,7 +62,12 @@ export function ScanView() {
   /** The word each marked character belongs to. */
   const markWords = useRef(new Map<number, string>());
   useEffect(() => {
-    if (!filter || !s || !settled) { unknownMarks.value = new Set(); return; }
+    if (!filter || !s || !settled) {
+      unknownMarks.value = new Set();
+      // Not being shown: still worked out once the page is read, for when it is asked for.
+      if (s && settled) prepareNewWords(`${s.ref}|${s.doc?.page ?? 1}`, s.text);
+      return;
+    }
     let stale = false;
     const t0 = performance.now();
     // Marks worked out before (this page earlier, or ahead of time) are shown at once.
@@ -645,8 +650,8 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
  * "New words": marks the words on the page that aren't in the user's Anki cards (within the
  * frequency range chosen in Settings). Pressing it again takes the marks away.
  */
-// Pages read ahead of the one on screen get their new words worked out ahead too (while the check is on).
-setPageReadHook((ref, pageNo, text) => { const f = reviewFilter.value; if (f) void unknownMarksFor(`${ref}|${pageNo}`, text, f).catch(() => {}); });
+// Pages read ahead of the one on screen get their new words worked out ahead too.
+setPageReadHook((ref, pageNo, text) => prepareNewWords(`${ref}|${pageNo}`, text));
 
 /** The known-words list in use this session (read from Anki once; a hold on the button reads it again). */
 let sessionKnown: Set<string> | null = null;

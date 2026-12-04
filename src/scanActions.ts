@@ -521,6 +521,8 @@ function showTextPage(n: number) {
     text: cps, meta: cps.map(() => null), lineOf: cps.map(() => -1), geom: cps.map(() => null), doc: { page: num, pages: t.pages.length },
   };
   view.value = 'scan';
+  // The next page's new words are worked out ahead.
+  if (num < t.pages.length) pageReadHook?.(t.ref, num + 1, Array.from(t.pages[num].normalize('NFC')));
 }
 
 // --- Multi-scan: several photos as one document ---------------------------------------------------
@@ -585,7 +587,9 @@ async function readAlbumPages() {
         if (sess.finished) {
           const pg = freshPage();
           pg.session = sess;
-          al.snaps.set(n, snapOf(pg, blankScan(null, null, '')));
+          const snap = snapOf(pg, blankScan(null, null, ''));
+          al.snaps.set(n, snap);
+          try { pageReadHook?.(al.ref, n, textFromLines(arrange(processFurigana(snap.lines as OcrLine[], settings.value.display.furigana), null)).text); } catch (e) { console.warn('album text', e); }
         }
       })().catch((e) => console.warn('album page', n, e)).finally(() => { al.reading.delete(n); });
       al.reading.set(n, job);
