@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
-import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf, textLang , multiScan } from '../store';
+import { scan, opening, autoLookup, lookupPanel, savedOpen, immersive, reviewFilter, unknownMarks, diag, settings, updateSettings, view, showToast, ocrState, locate, indexOf, textLang , multiScan , knownRev } from '../store';
 import {
   runOcr, rotateScan, startAnalysis, focusAt, setEditedText, showPdfPage,
   mergeSections, moveSection, deleteSection, redirectSection, resetSections,
@@ -15,7 +15,7 @@ import type { Rect } from '../lib/ocr/client';
 import type { Orientation, Point } from '../lib/ocr/types';
 import { Popup } from './Popup';
 import { AddPageIcon, CopyIcon, EyeIcon, ImageIcon, NewWordsIcon, OrderIcon, PencilIcon, RotateIcon, SavedIcon, TrashIcon, ZoomInIcon, ZoomOutIcon } from './icons';
-import { cachedKnownWords, knownWords, unknownMarksFor } from '../review';
+import { addKnown, cachedKnownWords, knownWords, unknownMarksFor } from '../review';
 import { SavedScans } from './SavedScans';
 import { closeLookupPanel } from '../lib/native';
 import { MineSheet, type MineRequest } from './MineSheet';
@@ -58,6 +58,9 @@ export function ScanView() {
   // Checking against Anki: once the page has been read, mark the words the user doesn't have.
   const filter = reviewFilter.value;
   const settled = !!s && (!s.canvas || s.progress?.phase === 'done' || !s.progress);
+  const rev = knownRev.value;
+  /** The word each marked character belongs to. */
+  const markWords = useRef(new Map<number, string>());
   useEffect(() => {
     if (!filter || !s || !settled) { unknownMarks.value = new Set(); return; }
     let stale = false;
@@ -68,10 +71,51 @@ export function ScanView() {
       clearTimeout(pending);
       if (stale || !res) return;
       if (!res.cached) diag.lastNewWords = { ms: Math.round(performance.now() - t0), chars: s.text.length };
+      markWords.current = res.words;
       unknownMarks.value = res.marks;
     }).catch((e) => { clearTimeout(pending); if (!stale) { unknownMarks.value = new Set(); showToast(String((e as Error).message ?? e), 'error'); } });
     return () => { stale = true; clearTimeout(pending); };
-  }, [filter, settled, settled ? s?.text : null]);
+  }, [filter, settled, settled ? s?.text : null, rev]);
+
+  // Hidden: holding a marked word offers to count it as known (a word the user knows but has
+  // no card for). It is remembered, and never marked again.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let timer: ReturnType<typeof setTimeout> | null = null, at = { x: 0, y: 0 }, fired = false;
+    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    const down = (e: PointerEvent) => {
+      stop();
+      fired = false;
+      const el = (e.target as Element | null)?.closest?.('.unk') as HTMLElement | SVGElement | null;
+      const word = el ? markWords.current.get(Number(el.dataset.i)) : undefined;
+      if (!word) return;
+      at = { x: e.clientX, y: e.clientY };
+      timer = setTimeout(() => {
+        timer = null;
+        fired = true;
+        if (confirm(`Count 「${word}」 as a word you know? It won't be marked again.`)) void addKnown(word, true);
+      }, 650);
+    };
+    const move = (e: PointerEvent) => { if (timer && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) stop(); };
+    const click = (e: Event) => { if (fired) { fired = false; e.stopPropagation(); e.preventDefault(); } };
+    const menu = (e: Event) => { if ((e.target as Element | null)?.closest?.('.unk')) e.preventDefault(); };
+    root.addEventListener('pointerdown', down, true);
+    root.addEventListener('pointermove', move, true);
+    root.addEventListener('pointerup', stop, true);
+    root.addEventListener('pointercancel', stop, true);
+    root.addEventListener('click', click, true);
+    root.addEventListener('contextmenu', menu, true);
+    return () => {
+      stop();
+      root.removeEventListener('pointerdown', down, true);
+      root.removeEventListener('pointermove', move, true);
+      root.removeEventListener('pointerup', stop, true);
+      root.removeEventListener('pointercancel', stop, true);
+      root.removeEventListener('click', click, true);
+      root.removeEventListener('contextmenu', menu, true);
+    };
+  }, [!!s]);
 
   if (!s) {
     if (opening.value !== null) {

@@ -268,3 +268,24 @@ describe('the day\'s sentence from the user\'s cards', () => {
     expect(ownQuoteOfTheDay([{ sentence: '短い。' }])).toBeNull();
   });
 });
+
+import { marksOf } from '../../src/lib/marks';
+describe('new-word marks', () => {
+  const spans = [
+    { start: 0, end: 2, word: '薄暗い', forms: ['薄暗い', '薄暗'] },
+    { start: 5, end: 7, word: '記憶', forms: ['記憶'] },
+    { start: 9, end: 11, word: '薄暗い', forms: ['薄暗い', '薄暗'] },
+    { start: 12, end: 14, word: '書生', forms: ['書生'] },
+  ];
+  it('marks a word once a page, where it first comes up, and never a word the user has', () => {
+    const { marks, words } = marksOf(spans, new Set(['記憶']));
+    expect([...marks]).toEqual([0, 1, 12, 13]);
+    expect(words.get(1)).toBe('薄暗い');
+  });
+  it('drops a word as soon as it joins the known list', () => {
+    const known = new Set<string>();
+    expect(marksOf(spans, known).marks.size).toBe(6);
+    known.add('薄暗');
+    expect([...marksOf(spans, known).marks]).toEqual([5, 6, 12, 13]);
+  });
+});

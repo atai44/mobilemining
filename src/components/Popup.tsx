@@ -141,6 +141,8 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
       void quickMine(main, index, 'overwrite', doc, extras).then((out) => {
         if (out.error) { showToast(out.error, 'error'); return; }
         setLastAdded({ result: main, extras });
+        // The entry is on that card now: its ＋ shows it, like the main entry's.
+        if (out.sent) { const id = out.sent.noteId; setAnki((p) => ({ ...p, [key(r)]: { ...(p[key(r)] ?? { dupes: [] }), added: id } })); }
         showToast(`Added 「${r.expression}」 to the card for 「${main.expression}」`, 'ok');
       });
       return;
@@ -158,7 +160,12 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     const extras = merge.filter((x) => key(x) !== k);
     setMerge([]);
     const out = await quickMine(r, index, force, doc, extras);
-    setAnki((p) => ({ ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: false, added: out.sent?.noteId } }));
+    setAnki((p) => {
+      const next = { ...p, [k]: { ...(p[k] ?? { dupes: [] }), busy: false, added: out.sent?.noteId } };
+      // Entries merged onto the card are on it too: every ＋ involved shows that.
+      if (out.sent) for (const x of extras) next[key(x)] = { ...(next[key(x)] ?? { dupes: [] }), added: out.sent.noteId };
+      return next;
+    });
     if (!out.error && out.sent) setLastAdded({ result: r, extras });
     if (out.error) showToast(out.error, 'error');
     else if (out.sent) showToast(`${out.sent.action === 'updated' ? 'Updated' : 'Added'} 「${r.expression}」${out.sent.warning ? ` · ${out.sent.warning}` : ''}`, out.sent.warning ? 'info' : 'ok');
@@ -195,8 +202,8 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
               </button>
             ))}
           </div>
-          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => { setTyping(false); setWriting(!writing); }} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open"><PencilIcon size={18} /></button>
-          <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open"><KeyboardIcon size={18} /></button>
+          <button class={`alt write${writing ? ' active' : ''}`} onClick={() => { setTyping(false); setWriting(!writing); }} title="Write it by hand" aria-label="Write it by hand" data-testid="handwrite-open"><PencilIcon /></button>
+          <button class={`alt write${typing ? ' active' : ''}`} onClick={() => { setWriting(false); setTyping(!typing); }} title="Type it" aria-label="Type it" data-testid="type-open"><KeyboardIcon /></button>
         </div>
       ) : null}
       {!nested && typing && s.canvas && (

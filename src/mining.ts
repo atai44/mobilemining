@@ -5,6 +5,7 @@ import { ankiMobileUrl, buildMarkerValues, mergeMarkerValues, CN_MODEL, createCh
 import { AnkiDroidClient } from './lib/native';
 import { CN_MINING } from './lib/noteTypes';
 import { saveNote, tagDescriptions, type MinedNote } from './lib/db';
+import { addKnown } from './review';
 import type { ImageMode } from './lib/settings';
 import { cropImage } from './scanActions';
 import { installedDictionaries, occurrenceFreqDicts } from './dictionaries';
@@ -105,6 +106,7 @@ export async function mineTerm(
       if ((e as Error).name !== 'AbortError') { error = String((e as Error).message ?? e); note.status = 'error'; note.error = error; }
     }
     note.id = await saveNote(note);
+    void addKnown(note.fields.expression);
     return { note, sent, error };
   }
   if (st.anki.method === 'ankimobile' && isAndroid()) {
@@ -113,6 +115,7 @@ export async function mineTerm(
     note.error = error;
   }
   note.id = await saveNote(note);
+  void addKnown(note.fields.expression); // it is in the Mined list now: no longer a new word
   if (error) return { note, sent, error };
   if (usesApi(st)) {
     try {

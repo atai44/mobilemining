@@ -236,17 +236,17 @@ export function CaptureView() {
       {mine && found && <MineSheet req={{ result: mine, index: 0 }} doc={found.doc} onClose={() => setMine(null)} />}
 
       <div class="capture-buttons">
-        {/* A tap takes one photo with the system camera; holding opens the camera for several pages in a row */}
+        {/* A tap takes one photo with the system camera; holding opens the camera for multiple pages in a row */}
         <button
-          class="big-button" title="Camera" aria-label="Take a photo (hold for several pages)" data-testid="camera-button"
+          class="big-button" title="Camera" aria-label="Take a photo (hold for multiple pages)" data-testid="camera-button"
           onPointerDown={() => { hold.current.fired = false; hold.current.timer = setTimeout(() => { hold.current.fired = true; (multiScan.value = 'new'); }, 550); }}
           onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold}
           onContextMenu={(e) => { e.preventDefault(); endHold(); hold.current.fired = true; (multiScan.value = 'new'); }}
           onClick={() => { if (hold.current.fired) { hold.current.fired = false; return; } cameraRef.current?.click(); }}
         >
-          <CameraIcon /><span class="big-hint">hold: several pages</span>
+          <CameraIcon /><span class="big-hint">hold: multiple pages</span>
         </button>
-        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">Image · PDF · EPUB · DOCX · SRT · ASS · TXT · {SCAN_EXT}</span></button>
+        <button class="big-button" onClick={() => fileRef.current?.click()} title="Image / PDF" aria-label="Open an image or PDF" data-testid="upload-button"><UploadIcon /><span class="big-hint">JPG · PNG · WEBP · PDF · EPUB · DOCX · SRT · ASS · TXT · {SCAN_EXT}</span></button>
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} data-testid="camera-input" />
       <input ref={fileRef} type="file" accept={`image/*,application/pdf,.pdf,${SCAN_EXT},${TEXT_EXTENSIONS.map((e) => '.' + e).join(',')},text/*,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream,application/zip`} multiple hidden onChange={onFile} data-testid="file-input" />

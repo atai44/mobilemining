@@ -3,7 +3,9 @@ import { client, usesApi } from './lib/anki';
 import { getMeta, listNotes, setMeta } from './lib/db';
 import type { TermResult } from './lib/lookup';
 import { enabledDictionaries, installedDictionaries, lookupAt, occurrenceFreqDicts } from './dictionaries';
-import { settings } from './store';
+import { knownRev, reviewFilter, settings } from './store';
+import { marksOf, type WordSpan } from './lib/marks';
+export { marksOf, type WordSpan };
 
 export interface ReviewFilter {
   /** Words the user already has (as they appear in the word field of their cards). */
@@ -21,6 +23,24 @@ const strip = (html: string) => html.replace(/<[^>]*>/g, '').replace(/\[[^\]]*\]
 
 const knownKey = () => `knownWords:${settings.value.profile}`;
 interface KnownCache { words: string[]; fromAnki: number; at: number }
+/** Words the user said they know although they have no card for them: kept apart, so reading Anki again doesn't lose them. */
+const extraKey = () => `knownExtra:${settings.value.profile}`;
+const extraKnown = async () => (await getMeta<string[]>(extraKey()).catch(() => undefined)) ?? [];
+
+/**
+ * A word joins the known list now: it was just added to Anki, or (`ignore`) the user marked it
+ * as known. Its marks go at once, on this page and the others.
+ */
+export async function addKnown(word: string, ignore = false) {
+  if (!word) return;
+  reviewFilter.value?.known.add(word);
+  knownRev.value++;
+  try {
+    if (ignore) { const x = await extraKnown(); if (!x.includes(word)) await setMeta(extraKey(), [...x, word]); }
+    const c = await getMeta<KnownCache>(knownKey());
+    if (c && !c.words.includes(word)) await setMeta(knownKey(), { ...c, words: [...c.words, word] });
+  } catch (e) { console.warn('known words', e); }
+}
 
 /** The list kept on the device from the last time Anki was read (null before the first time). */
 export async function cachedKnownWords(): Promise<{ known: Set<string>; fromAnki: number } | null> {
@@ -35,7 +55,7 @@ export async function cachedKnownWords(): Promise<{ known: Set<string>; fromAnki
  */
 export async function knownWords(): Promise<{ known: Set<string>; fromAnki: number }> {
   const st = settings.value;
-  const known = new Set<string>();
+  const known = new Set<string>(await extraKnown());
   for (const n of await listNotes()) if (n.fields.expression && (n.profile ?? 'ja') === st.profile) known.add(n.fields.expression);
   let fromAnki = 0;
   if (usesApi(st)) {
@@ -80,17 +100,18 @@ function isGrammar(r: TermResult, ranked: boolean): boolean {
 }
 
 /**
- * Spans of `text` holding words the user doesn't have yet. The text is cut into words by taking
+ * Spans of `text` holding words worth mining (in the frequency range, not grammar), whether the
+ * user has them or not. The text is cut into words by taking
  * the longest dictionary match at each position, as a tap would.
  */
-export async function unknownSpans(text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ start: number; end: number }[]> {
+export async function unknownSpans(text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<WordSpan[]> {
   const occ = occurrenceFreqDicts();
   const enabled = enabledDictionaries();
   const freqDicts = settings.value.dictionaries.map((d) => installedDictionaries.value.find((x) => x.title === d.name)).filter((d) => !!d && d.kinds.includes('freq') && enabled.has(d.title) && !occ.has(d.title));
   const ranked = freqDicts.length > 0;
   /** How many entries the frequency dictionary in use has (ranks beyond it don't exist). */
   const listed = freqDicts[0]?.counts.termMeta ?? 0;
-  const out: { start: number; end: number }[] = [];
+  const out: WordSpan[] = [];
   let steps = 0;
   // Lookups are started for a stretch of positions ahead of the one being decided, so several
   // run at once. (Some are for positions a longer word then skips over: a little wasted work
@@ -114,12 +135,12 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
     if (!top) { i++; continue; }
     const span = Math.max(1, top.span ?? top.length);
     const same = results.filter((r) => r.length === top.length);
-    const have = same.some((r) => filter.known.has(r.expression) || filter.known.has(r.source));
     const rank = top.frequencies.find((f) => !occ.has(f.dict))?.value;
     const inRange = rank === undefined
       ? filter.max === undefined || filter.max > listed
       : (filter.min === undefined || rank >= filter.min) && (filter.max === undefined || rank <= filter.max);
-    if (!have && inRange && !isGrammar(top, ranked)) out.push({ start: i, end: i + span });
+    // (Whether the user has the word is decided when the marks are drawn: the list changes as they mine.)
+    if (inRange && !isGrammar(top, ranked)) out.push({ start: i, end: i + span, word: top.expression, forms: [...new Set(same.flatMap((r) => [r.expression, r.source]))] });
     i += span;
     if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
   }
@@ -129,23 +150,21 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
 // --- Marks kept per page ---------------------------------------------------------------------------
 
 /** New-word marks worked out so far this session, by page: toggling, coming back to a page, or a page checked ahead of time costs nothing. */
-const marksCache = new Map<string, { text: string; marks: Set<number> }>();
-/** Changes whenever the known-words list or the range does: marks from before no longer apply. */
+const marksCache = new Map<string, { text: string; spans: WordSpan[] }>();
+/** Changes whenever the range or the list read from Anki does: spans from before no longer apply. */
 let filterStamp = 0;
 let lastFilter: ReviewFilter | null = null;
 const stampOf = (f: ReviewFilter) => { if (f !== lastFilter) { lastFilter = f; filterStamp++; marksCache.clear(); } return filterStamp; };
 
-/** The characters of `text` that belong to words the user doesn't have; remembered under `pageKey`. */
-export async function unknownMarksFor(pageKey: string, text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ marks: Set<number>; cached: boolean } | null> {
+/** The characters of `text` that belong to words the user doesn't have (and which word each belongs to); remembered under `pageKey`. */
+export async function unknownMarksFor(pageKey: string, text: string[], filter: ReviewFilter, stale: () => boolean = () => false): Promise<{ marks: Set<number>; words: Map<number, string>; cached: boolean } | null> {
   const key = `${stampOf(filter)}|${pageKey}`;
   const joined = text.join('');
   const hit = marksCache.get(key);
-  if (hit && hit.text === joined) return { marks: hit.marks, cached: true };
+  if (hit && hit.text === joined) return { ...marksOf(hit.spans, filter.known), cached: true };
   const spans = await unknownSpans(text, filter, stale);
   if (stale()) return null;
-  const marks = new Set<number>();
-  for (const sp of spans) for (let i = sp.start; i < sp.end; i++) marks.add(i);
   if (marksCache.size > 200) marksCache.delete(marksCache.keys().next().value!);
-  marksCache.set(key, { text: joined, marks });
-  return { marks, cached: false };
+  marksCache.set(key, { text: joined, spans });
+  return { ...marksOf(spans, filter.known), cached: false };
 }

@@ -70,6 +70,9 @@ class Lane {
  * of the models (tens of MB), so it depends on the device's cores and memory.
  */
 function helperCount(): number {
+  // (Tests and experiments can say how many helpers to use.)
+  const forced = (globalThis as { __mmHelpers?: number }).__mmHelpers;
+  if (typeof forced === 'number') return Math.max(0, Math.floor(forced));
   if (globalThis.crossOriginIsolated) return 0; // the main worker is already multi-threaded
   const cores = navigator.hardwareConcurrency || 2;
   const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;

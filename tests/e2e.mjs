@@ -193,7 +193,15 @@ const tapChar = async (ch, nth = 0) => {
   await toText();
   const idx = await page.$$eval('[data-testid=reader] span[data-i]', (els, [c, n]) => els.filter((e) => e.textContent === c)[n]?.dataset.i, [ch, nth]);
   await toImage();
-  await page.locator(`[data-testid=image-reader] polygon[data-i="${idx}"]`).click({ force: true });
+  // (The page may still be settling after the panel closed: wait until the character stops moving.)
+  const cell = page.locator(`[data-testid=image-reader] polygon[data-i="${idx}"]`);
+  for (let prev = null, n = 0; n < 40; n++) {
+    const b = await cell.boundingBox();
+    if (prev && b && Math.abs(b.x - prev.x) + Math.abs(b.y - prev.y) < 0.5) break;
+    prev = b;
+    await page.waitForTimeout(50);
+  }
+  await cell.click({ force: true });
   await page.waitForSelector('[data-testid=popup] .entry, [data-testid=popup] .empty', { timeout: 15_000 });
   return Number(idx);
 };
@@ -1047,6 +1055,18 @@ await shot('09-mined');
   await toText();
   const pageText = await page.$$eval('[data-testid=reader] span[data-i]', (els) => Object.fromEntries(els.map((e) => [e.dataset.i, e.textContent])));
   const words = marked.map((i) => pageText[i]).join('');
+  // Hidden: holding a marked word counts it as known, and its mark goes away
+  const held = page.locator('[data-testid=reader] span.unk', { hasText: '吾' }).first();
+  const hb = await held.boundingBox();
+  let asked = '';
+  page.once('dialog', (d) => { asked = d.message(); void d.accept(); });
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(900);
+  await page.mouse.up();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=reader] span.unk')].some((e) => e.textContent === '吾'), null, { timeout: 10_000 }).catch(() => {});
+  const after = await page.$$eval('[data-testid=reader] span.unk', (els) => els.map((e) => e.textContent).join(''));
+  check(asked.includes('吾輩') && !after.includes('吾輩') && after.includes('見当') && !(await page.$('[data-testid=popup]')), `holding a marked word counts it as known (${asked}; still marked: ${after})`);
   await page.click('[data-testid=anki-check]'); // pressing it again takes the marks away
   await page.waitForTimeout(300);
   const cleared = !(await page.$('[data-testid=reader] span.unk'));

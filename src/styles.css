@@ -382,6 +382,8 @@ input.color { width: 56px; height: 34px; padding: 2px; }
 .ocr-alts > .muted { flex: none; }
 .type-char { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .type-char input { flex: 1; min-width: 0; font-size: 1.3rem; }
+/* The same size and spacing as the buttons of the entries below, so the two columns line up */
+.alt.write { width: 40px; height: 40px; min-width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .alt.write.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
 /* ---------------------------------------------------------------------------------------------
