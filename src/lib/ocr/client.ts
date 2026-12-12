@@ -280,9 +280,10 @@ export async function recognize(source: HTMLCanvasElement | ImageBitmap, rect: R
     const src = rasterize(source, r, srcW, srcH);
     const det = rasterize(source, r, roundTo32(srcW * detScale), roundTo32(srcH * detScale));
     const res = await localEngine.run(det, src, opts);
+    const mapPt = (p: Point): Point => ({ x: r.x + p.x / srcScale, y: r.y + p.y / srcScale });
     lines = res.lines.map((l) => {
-      const quad = l.quad.map((p) => ({ x: r.x + p.x / srcScale, y: r.y + p.y / srcScale })) as OcrLine['quad'];
-      return { ...l, quad, box: quadBox(quad) };
+      const quad = l.quad.map(mapPt) as OcrLine['quad'];
+      return { ...l, quad, box: quadBox(quad), mid: l.mid?.map(mapPt) };
     });
   }
   return { lines, ms: performance.now() - t0 };

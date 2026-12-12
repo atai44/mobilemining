@@ -549,7 +549,10 @@ const rotCCW = (q: Quad): Quad => [q[1], q[2], q[3], q[0]];
  */
 export async function recognizeLine(src: RGBAImage, g: LineGeom, runRec: RunModel, dict: string[]): Promise<OcrLine | null> {
   let best: { quad: Quad; vertical: boolean; mid?: Point[]; chars: OcrChar[]; conf: number } = { quad: g.quad, vertical: g.vertical, mid: g.mid, ...(await readQuad(src, g.quad, g.vertical, runRec, dict)) };
-  if (best.conf < 0.8) {
+  // A short upside-down line with a 180°-symmetric character (e.g. 中) can average over 0.8 even
+  // when its other character is a low-confidence misread: check individual characters too.
+  const unsure = best.conf < 0.85 || (best.chars.length <= 6 && best.chars.some((c) => c.p < 0.8));
+  if (unsure) {
     const len = Math.hypot(g.quad[1].x - g.quad[0].x, g.quad[1].y - g.quad[0].y);
     const th = Math.hypot(g.quad[3].x - g.quad[0].x, g.quad[3].y - g.quad[0].y);
     const tries: { quad: Quad; vertical: boolean; mid?: Point[] }[] = [{ quad: rot180(g.quad), vertical: g.vertical, mid: g.mid && [...g.mid].reverse() }];
@@ -557,7 +560,9 @@ export async function recognizeLine(src: RGBAImage, g: LineGeom, runRec: RunMode
     for (const t of tries) {
       const r = await readQuad(src, t.quad, t.vertical, runRec, dict);
       // Turned readings must be clearly better: small unsure lines (furigana) otherwise flip to noise.
-      if (r.conf > Math.max(best.conf + 0.15, 0.7) && r.chars.length >= best.chars.length * 0.6) best = { ...t, ...r };
+      // Scale the required gain down as best.conf nears 1 so a 0.85 partial misread can still lose to 0.99+.
+      const margin = Math.max(0.05, Math.min(0.15, (1 - best.conf) * 0.55));
+      if (r.conf > Math.max(best.conf + margin, 0.7) && r.chars.length >= best.chars.length * 0.6) best = { ...t, ...r };
     }
   }
   const chars = best.chars;

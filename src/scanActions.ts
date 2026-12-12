@@ -5,7 +5,7 @@ import type { OcrLine, Orientation, Point } from './lib/ocr/types';
 import { processFurigana } from './lib/ocr/ruby';
 import { arrange, type LaidOutLine } from './lib/ocr/layout';
 import { OcrSession, pointInQuad } from './lib/ocr/session';
-import { areaCorners, areaOverlap, areasIntersect, inArea, quadCentre, type Area } from './lib/areas';
+import { areaCorners, areaOverlap, areaReadingStrong, areasIntersect, inArea, mapAreaLines, quadCentre, scoreAreaLines, type Area } from './lib/areas';
 export { areaCorners, areasIntersect, inArea, type Area };
 import { lookupPrefix } from './lib/db';
 import { openPdf, pageText, renderPage } from './lib/pdf';
@@ -1094,9 +1094,31 @@ const COVERED = 0.6;
 const areaJobs = new Map<string, Promise<void>>();
 const areaDirty = new Set<string>();
 
+/** Rasterizes a rotated crop around section box `a` (extra `quarter` × 90° CW) onto its own canvas. */
+function cropAreaCanvas(source: HTMLCanvasElement, a: Area, pad: number, quarter: number) {
+  const theta = a.angle + (quarter * Math.PI) / 2;
+  const cw = Math.max(4, Math.ceil((quarter % 2 ? a.h : a.w) + 2 * pad));
+  const ch = Math.max(4, Math.ceil((quarter % 2 ? a.w : a.h) + 2 * pad));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(cw / 2, ch / 2);
+  ctx.rotate(-theta);
+  ctx.translate(-a.cx, -a.cy);
+  ctx.drawImage(source, 0, 0);
+  return { canvas, cw, ch, theta };
+}
+
 /**
- * Reads a section box on its own (its bounding rectangle, keeping only characters inside the
- * box). Called again while a read is running, it reads once more with the newest geometry.
+ * Reads a section box on its own (straightened to the box's angle, keeping only characters inside
+ * the box). When the first local read is empty or unsure, tests 180°/90°/270° rotations so upside-down
+ * or sideways titles read without turning the whole page. Called again while a read is running, it
+ * reads once more with the newest geometry.
  */
 export function readArea(id: string): Promise<void> {
   const running = areaJobs.get(id);
@@ -1114,17 +1136,34 @@ export function readArea(id: string): Promise<void> {
         // Read a little beyond the box so characters on its edge are seen whole; only those whose
         // centre is inside the box are kept.
         const pad = Math.min(60, Math.max(12, Math.min(a.w, a.h) * 0.3));
-        const xs = areaCorners(a).map((p) => p.x), ys = areaCorners(a).map((p) => p.y);
-        const x = Math.max(0, Math.floor(Math.min(...xs) - pad)), y = Math.max(0, Math.floor(Math.min(...ys) - pad));
-        const rect = { x, y, w: Math.min(s.canvas.width, Math.ceil(Math.max(...xs) + pad)) - x, h: Math.min(s.canvas.height, Math.ceil(Math.max(...ys) + pad)) - y };
-        if (rect.w < 4 || rect.h < 4) return;
+        if (a.w < 4 || a.h < 4) return;
         await ensureOcrEngine();
-        const res = await recognize(s.canvas, rect, settings.value.ocr);
+        const opts = settings.value.ocr;
+        const readAt = async (q: number) => {
+          const { canvas, cw, ch, theta } = cropAreaCanvas(s.canvas!, a, pad, q);
+          const res = await recognize(canvas, null, opts);
+          const mapped = mapAreaLines(res.lines, a, cw, ch, theta, q % 2 === 1);
+          return mapped.flatMap((l, i) => trimLine({ ...l, key: `t${i}` }, (c) => inArea(a, c)));
+        };
+        let best = await readAt(0);
+        let bestScore = scoreAreaLines(best);
+        if (opts.engine === 'local' && !areaReadingStrong(bestScore)) {
+          for (const q of [2, 1, 3]) {
+            if (areaDirty.has(id) || page !== pg || !pg.areas.some((x) => x.id === id)) break;
+            const cand = await readAt(q);
+            const candScore = scoreAreaLines(cand);
+            if (candScore.score > bestScore.score + 0.03) {
+              best = cand;
+              bestScore = candScore;
+              if (areaReadingStrong(bestScore)) break;
+            }
+          }
+        }
         const cur = pg.areas.find((x) => x.id === id);
         if (!cur || page !== pg) return;
         if (areaDirty.has(id)) continue; // moved meanwhile: read the new place
         const tag = `a${++pg.seq}_`;
-        const found = res.lines.flatMap((l, i) => trimLine({ ...l, key: tag + i }, (c) => inArea(cur, c)));
+        const found = best.map((l, i) => ({ ...l, key: tag + i }));
         const prev = pg.areaReads.get(id);
         pg.extra = [...pg.extra.filter((l) => !prev?.has(l.key!)), ...found];
         pg.areaReads.set(id, new Set(found.map((l) => l.key!)));

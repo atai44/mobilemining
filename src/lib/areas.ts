@@ -1,5 +1,5 @@
 // Geometry of user-drawn (rotatable) section boxes.
-import type { Point } from './ocr/types';
+import type { OcrLine, Point } from './ocr/types';
 
 export interface Area { id: string; cx: number; cy: number; w: number; h: number; angle: number }
 
@@ -51,4 +51,48 @@ export function areaOverlap(a: Area, b: Area): number {
   }
   return hit / n;
 }
+
+/** Maps lines detected in a rotated crop centred on `a` (angle `theta`) back to source pixels. */
+export function mapAreaLines(lines: OcrLine[], a: Area, cw: number, ch: number, theta: number, swapVertical: boolean): OcrLine[] {
+  const cos = Math.cos(theta), sin = Math.sin(theta);
+  const back = (p: Point): Point => {
+    const dx = p.x - cw / 2, dy = p.y - ch / 2;
+    return { x: a.cx + dx * cos - dy * sin, y: a.cy + dx * sin + dy * cos };
+  };
+  return lines.map((l) => {
+    const quad = l.quad.map(back) as OcrLine['quad'];
+    const xs = quad.map((p) => p.x), ys = quad.map((p) => p.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return {
+      ...l,
+      vertical: swapVertical ? !l.vertical : l.vertical,
+      quad,
+      box: { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y },
+      mid: l.mid?.map(back),
+    };
+  });
+}
+
+export interface AreaScore { chars: number; mean: number; min: number; score: number }
+
+/** Summarizes confidence & coverage of lines inside a section box so rotations can be compared. */
+export function scoreAreaLines(lines: OcrLine[]): AreaScore {
+  let chars = 0, sum = 0, min = 1;
+  for (const l of lines) {
+    for (const c of l.chars) {
+      if (!c.c.trim()) continue;
+      chars++;
+      sum += c.p;
+      if (c.p < min) min = c.p;
+    }
+  }
+  if (!chars) return { chars: 0, mean: 0, min: 0, score: 0 };
+  const mean = sum / chars;
+  return { chars, mean, min, score: mean * (1 + 0.15 * Math.min(chars, 6)) };
+}
+
+/** Strong enough that testing other 90°/180°/270° rotations of an area box is unnecessary. */
+export const areaReadingStrong = (s: AreaScore) =>
+  (s.chars >= 2 && s.mean >= 0.92 && s.min >= 0.85) || (s.chars === 1 && s.mean >= 0.95);
+
 
