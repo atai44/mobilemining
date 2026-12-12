@@ -551,10 +551,14 @@ export async function recognizeLine(src: RGBAImage, g: LineGeom, runRec: RunMode
   let best: { quad: Quad; vertical: boolean; mid?: Point[]; chars: OcrChar[]; conf: number } = { quad: g.quad, vertical: g.vertical, mid: g.mid, ...(await readQuad(src, g.quad, g.vertical, runRec, dict)) };
   // A short upside-down line with a 180°-symmetric character (e.g. 中) can average over 0.8 even
   // when its other character is a low-confidence misread: check individual characters too.
-  const unsure = best.conf < 0.85 || (best.chars.length <= 6 && best.chars.some((c) => c.p < 0.8));
+  const len = Math.hypot(g.quad[1].x - g.quad[0].x, g.quad[1].y - g.quad[0].y);
+  const th = Math.hypot(g.quad[3].x - g.quad[0].x, g.quad[3].y - g.quad[0].y);
+  // Far fewer characters than the line has room for (one confident 中 on a line three characters
+  // long): an upside-down line where only a symmetric character was made out.
+  const sparse = (n: number) => n < (len / Math.max(th, 1)) * 0.45;
+  const few = sparse(best.chars.length);
+  const unsure = few || best.conf < 0.85 || (best.chars.length <= 6 && best.chars.some((c) => c.p < 0.8));
   if (unsure) {
-    const len = Math.hypot(g.quad[1].x - g.quad[0].x, g.quad[1].y - g.quad[0].y);
-    const th = Math.hypot(g.quad[3].x - g.quad[0].x, g.quad[3].y - g.quad[0].y);
     const tries: { quad: Quad; vertical: boolean; mid?: Point[] }[] = [{ quad: rot180(g.quad), vertical: g.vertical, mid: g.mid && [...g.mid].reverse() }];
     if (len < th * 1.6) tries.push({ quad: rotCW(g.quad), vertical: !g.vertical, mid: g.mid }, { quad: rotCCW(g.quad), vertical: !g.vertical, mid: g.mid });
     for (const t of tries) {
@@ -563,6 +567,8 @@ export async function recognizeLine(src: RGBAImage, g: LineGeom, runRec: RunMode
       // Scale the required gain down as best.conf nears 1 so a 0.85 partial misread can still lose to 0.99+.
       const margin = Math.max(0.05, Math.min(0.15, (1 - best.conf) * 0.55));
       if (r.conf > Math.max(best.conf + margin, 0.7) && r.chars.length >= best.chars.length * 0.6) best = { ...t, ...r };
+      // A line with too few characters gives way to a confident turned reading that fills it.
+      else if (few && r.conf > 0.85 && r.chars.length > best.chars.length && !sparse(r.chars.length)) best = { ...t, ...r };
     }
   }
   const chars = best.chars;

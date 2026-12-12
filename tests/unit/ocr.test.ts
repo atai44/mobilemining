@@ -54,6 +54,29 @@ describe('recognizeLine 180° flip gate', () => {
     expect(res?.text).toBe('あい');
   });
 
+  it('turns a line read as one confident character when the turned reading fills it (中 -> 中島敦)', async () => {
+    const dict = ['', '中', '島', '敦'];
+    let calls = 0;
+    const runRec = async (): Promise<Tensor> => {
+      calls++;
+      if (calls === 1) return fakeTensor(dict, [{ ch: '中', p: 0.91 }]);
+      return fakeTensor(dict, [{ ch: '中', p: 0.93 }, { ch: '島', p: 0.9 }, { ch: '敦', p: 0.92 }]);
+    };
+    const res = await recognizeLine(tinyImg, geom, runRec, dict);
+    expect(res?.text).toBe('中島敦');
+  });
+
+  it('keeps a sparse line when the turned reading is no fuller', async () => {
+    const dict = ['', '一', '!'];
+    let calls = 0;
+    const runRec = async (): Promise<Tensor> => {
+      calls++;
+      return fakeTensor(dict, calls === 1 ? [{ ch: '一', p: 0.95 }] : [{ ch: '!', p: 0.97 }]);
+    };
+    const res = await recognizeLine(tinyImg, geom, runRec, dict);
+    expect(res?.text).toBe('一');
+  });
+
   it('skips the 180° pass when all characters are confident', async () => {
     const dict = ['', '李', '陵'];
     let calls = 0;
@@ -61,7 +84,7 @@ describe('recognizeLine 180° flip gate', () => {
       calls++;
       return fakeTensor(dict, [{ ch: '李', p: 0.98 }, { ch: '陵', p: 0.97 }]);
     };
-    const res = await recognizeLine(tinyImg, geom, runRec, dict);
+    const res = await recognizeLine(tinyImg, { ...geom, quad: [{ x: 10, y: 10 }, { x: 10, y: 28 }, { x: 2, y: 28 }, { x: 2, y: 10 }] }, runRec, dict);
     expect(calls).toBe(1);
     expect(res?.text).toBe('李陵');
   });
