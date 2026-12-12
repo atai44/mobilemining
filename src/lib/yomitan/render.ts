@@ -69,14 +69,17 @@ function imageHtml(el: { path: string; width?: number; height?: number; title?: 
   if (opts.images === 'alt') return el.alt || el.description ? escapeHtml(el.alt || el.description || '') : '';
   const unit = el.sizeUnits === 'em' ? 'em' : 'px';
   const styles: string[] = [];
-  if (el.width) styles.push(`width:${el.width}${unit}`);
-  if (el.height) styles.push(`height:${el.height}${unit}`);
-  if (!el.width && !el.height) styles.push('max-width:100%');
+  // (Sizes come from the dictionary file: only numbers are let through.)
+  const size = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const w = size(el.width), h = size(el.height);
+  if (w) styles.push(`width:${w}${unit}`);
+  if (h) styles.push(`height:${h}${unit}`);
+  if (!w && !h) styles.push('max-width:100%');
   if (el.pixelated || el.imageRendering === 'pixelated') styles.push('image-rendering:pixelated');
   else if (el.imageRendering === 'crisp-edges') styles.push('image-rendering:crisp-edges');
   if (el.verticalAlign && /^[a-z-]+$/.test(el.verticalAlign)) styles.push(`vertical-align:${el.verticalAlign}`);
   if (el.appearance === 'monochrome') styles.push('filter:grayscale(1)');
-  return `<img${opts.bare ? '' : ` class="gloss-image${inline ? ' gloss-image-inline' : ''}"`} data-media-dict="${escapeHtml(opts.dict)}" data-media-path="${escapeHtml(el.path)}" alt="${escapeHtml(el.alt ?? '')}"${el.title ? ` title="${escapeHtml(el.title)}"` : ''} style="${styles.join(';')}">`;
+  return `<img${opts.bare ? '' : ` class="gloss-image${inline ? ' gloss-image-inline' : ''}"`} data-media-dict="${escapeHtml(opts.dict)}" data-media-path="${escapeHtml(el.path)}" alt="${escapeHtml(el.alt ?? '')}"${el.title ? ` title="${escapeHtml(el.title)}"` : ''} style="${escapeHtml(styles.join(';'))}">`;
 }
 
 export function renderStructured(node: StructuredContent | undefined, opts: RenderOptions, lang?: string): string {
@@ -147,7 +150,33 @@ function structuredText(node: StructuredContent | undefined): string {
  * Scopes a dictionary's styles.css to its own content, like Yomitan does, so one dictionary's
  * styles cannot affect the app or another dictionary.
  */
+const scoped = new Map<string, string>();
+/** A selector list cut at its commas (not those inside :is(...), [attr="a,b"] or strings). */
+function splitSelectors(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0, quote = '', from = 0;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; }
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (ch === ',' && depth <= 0) { out.push(list.slice(from, i)); from = i + 1; }
+  }
+  out.push(list.slice(from));
+  return out;
+}
 export function scopeDictionaryCss(css: string, dict: string): string {
+  // (Asked for on every lookup and every card: worked out once per dictionary's styles.)
+  const memoKey = dict + '\u0000' + css;
+  const hit = scoped.get(memoKey);
+  if (hit !== undefined) return hit;
+  if (scoped.size > 60) scoped.clear();
+  const out = scopeCss(css, dict);
+  scoped.set(memoKey, out);
+  return out;
+}
+function scopeCss(css: string, dict: string): string {
   const scope = `[data-dictionary="${dict.replace(/["\\]/g, '\\$&')}"]`;
   try {
     const sheet = new CSSStyleSheet();
@@ -156,7 +185,7 @@ export function scopeDictionaryCss(css: string, dict: string): string {
     const walk = (list: CSSRuleList, wrap: (s: string) => string) => {
       for (const rule of Array.from(list)) {
         if (rule instanceof CSSStyleRule) {
-          const sel = rule.selectorText.split(',').map((s) => `${scope} ${s.trim()}`).join(', ');
+          const sel = splitSelectors(rule.selectorText).map((s) => `${scope} ${s.trim()}`).join(', ');
           rules.push(wrap(`${sel} { ${rule.style.cssText.replace(/url\([^)]*\)/gi, 'none')} }`));
         } else if (rule instanceof CSSMediaRule) {
           walk(rule.cssRules, (r) => wrap(`@media ${rule.conditionText} { ${r} }`));

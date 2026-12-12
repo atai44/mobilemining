@@ -72,8 +72,10 @@ export function normalizeText(s: string): string {
     if (hk >= 0) {
       let k = FULL_KATA[hk];
       const next = arr[i + 1];
-      if (next === 'ﾞ') { k = String.fromCodePoint(k.codePointAt(0)! + 1); i++; }
-      else if (next === 'ﾟ') { k = String.fromCodePoint(k.codePointAt(0)! + 2); i++; }
+      // A voicing mark joins the kana only where that kana exists (ｳﾞ → ヴ, ｶﾞ → ガ; not ｱﾞ).
+      const mark = next === 'ﾞ' ? '\u3099' : next === 'ﾟ' ? '\u309a' : '';
+      const voiced = mark ? (k + mark).normalize('NFC') : '';
+      if (voiced && Array.from(voiced).length === 1) { k = voiced; i++; }
       out += k;
       continue;
     }

@@ -85,7 +85,8 @@ function parseBigJson(text: string): any {
 
 /** The note types in an Anki package (.apkg / .colpkg), with how many notes use each. */
 export async function readNotetypes(file: ArrayBuffer): Promise<{ notetype: AnkiNotetype; notes: number }[]> {
-  const files = unzipSync(new Uint8Array(file));
+  // Only the collection is unpacked (a package can hold hundreds of MB of media).
+  const files = unzipSync(new Uint8Array(file), { filter: (f) => /^collection\.anki2(1b?)?$/.test(f.name) });
   let bytes: Uint8Array | undefined;
   let modern = false;
   if (files['collection.anki21b']) {

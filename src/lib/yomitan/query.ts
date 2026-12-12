@@ -95,6 +95,7 @@ export function cachedDictionaries(): Promise<DictionaryRecord[]> {
 export function invalidateDictionaryCache() {
   dictCache = null;
   tagCache.clear();
+  for (const p of mediaUrls.values()) void p.then((u) => { if (u) URL.revokeObjectURL(u); });
   mediaUrls.clear();
   applyDictionaryStyles();
 }

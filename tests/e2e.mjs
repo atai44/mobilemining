@@ -171,6 +171,12 @@ await shot('02-settings');
   check(look[0] === 'dark' && look[1] === '#1a1a1b' && look[2] === '23px' && look[3] === '23px' && size0 === '22px' && light === '#f0f0f0', `theme, and text size by steps with sample text (${look.join(' ')}; light ${light})`);
   await page.click('[data-testid=theme] >> text=Auto');
   check(!(await page.$eval('.settings', (e) => e.innerText)).includes('wasm'), 'no engine jargon in Settings');
+  // Speed: Normal unless the user asks for Fast (which says what it costs)
+  const speed0 = await page.$eval('[data-testid=speed] .active', (e) => e.textContent);
+  await page.click('[data-testid=speed] >> text=Fast');
+  const fastNote = await page.$eval('[data-testid=speed]', (e) => e.parentElement.innerText);
+  await page.click('[data-testid=speed] >> text=Normal');
+  check(speed0 === 'Normal' && fastNote.includes('more battery'), `speed is Normal by default; Fast says it uses more battery (${speed0})`);
 }
 
 const toText = async () => { if (await page.$('[data-testid=show-text]')) await page.click('[data-testid=show-text]'); await page.waitForSelector('[data-testid=reader]'); };

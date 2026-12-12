@@ -141,6 +141,7 @@ export async function unknownSpans(text: string[], filter: ReviewFilter, stale: 
       : (filter.min === undefined || rank >= filter.min) && (filter.max === undefined || rank <= filter.max);
     // (Whether the user has the word is decided when the marks are drawn: the list changes as they mine.)
     if (inRange && !isGrammar(top, ranked)) out.push({ start: i, end: i + span, word: top.expression, forms: [...new Set(same.flatMap((r) => [r.expression, r.source]))] });
+    for (let j = i + 1; j < i + span; j++) started.delete(j); // lookups begun inside this word aren't needed
     i += span;
     if (++steps % 40 === 0) await new Promise((r) => setTimeout(r)); // keep the page responsive
   }

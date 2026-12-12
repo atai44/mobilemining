@@ -426,7 +426,12 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
       return (dir > 0 ? start.bottom : start.top) && atEnd(dir) && can(dir) ? { dir, dist: Math.abs(dy) } : null;
     };
     const onStart = (e: TouchEvent) => { start = e.touches.length === 1 ? { y: e.touches[0].clientY, top: atEnd(-1), bottom: atEnd(1) } : null; };
-    const onMove = (e: TouchEvent) => { const p = pulled(e); setPull(p && p.dist > 24 ? { dir: p.dir, ready: p.dist > 90 } : null); };
+    const onMove = (e: TouchEvent) => {
+      const p = pulled(e);
+      const next = p && p.dist > 24 ? { dir: p.dir, ready: p.dist > 90 } : null;
+      // (Only when it changes: every finger movement would otherwise redraw the page.)
+      setPull((cur) => (cur?.dir === next?.dir && cur?.ready === next?.ready ? cur : next));
+    };
     const onEnd = (e: TouchEvent) => { const p = pulled(e); start = null; if (p && p.dist > 90) turn(p.dir); else setPull(null); };
     el.addEventListener('wheel', onWheel, { passive: true });
     el.addEventListener('touchstart', onStart, { passive: true });
@@ -541,6 +546,19 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
     return () => cancelAnimationFrame(id);
   }, [highlight?.start]);
 
+  // The outlines and the characters' tap targets (a thousand elements on a full page) are built
+  // only when the page, the marks or the looked-up word change: not on every frame of a zoom,
+  // a drag or a pull, which hand back the same elements untouched.
+  const lineBoxes = useMemo(() => s.lines.map((l, i) => {
+    const pts = outset(l.quad).map((p) => `${p.x},${p.y}`).join(' ');
+    return (
+      <g key={`l${l.key ?? i}`}>
+        <polygon class="line-halo" points={pts} />
+        <polygon class="line-box" points={pts} />
+      </g>
+    );
+  }), [s.lines]);
+
   // How the page is being read: the direction most of its lines have.
   const vertical = s.lines.length ? s.lines.filter((l) => l.vertical).length * 2 > s.lines.length : settings.value.ocr.orientation === 'vertical';
 
@@ -549,6 +567,14 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
     [s.geom, s.meta, lowConf],
   );
   const marks = unknownMarks.value;
+  const charCells = useMemo(() => cells.map((c) => (
+    <polygon
+      key={c.i}
+      data-i={c.i}
+      class={`ch${c.low ? ' low' : ''}${marks?.has(c.i) ? ' unk' : ''}${highlight && c.i >= highlight.start && c.i < highlight.end ? ' hl' : ''}`}
+      points={c.points}
+    />
+  )), [cells, marks, highlight?.start, highlight?.end]);
   const edited = !!s.lines.length && !cells.length;
   const centre = () => { const r = scrollRef.current!.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] as const; };
   const pg = s.progress;
@@ -603,23 +629,8 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
               <polygon key={p.key} class={`pending${p.busy ? ' busy' : ''}`} points={p.quad.map((q) => `${q.x},${q.y}`).join(' ')} />
             ))}
             {/* Line outlines, drawn just outside the text so they don't cover it, on a faint halo so they show on any background. */}
-            {!sections && s.lines.map((l, i) => {
-              const pts = outset(l.quad).map((p) => `${p.x},${p.y}`).join(' ');
-              return (
-                <g key={`l${l.key ?? i}`}>
-                  <polygon class="line-halo" points={pts} />
-                  <polygon class="line-box" points={pts} />
-                </g>
-              );
-            })}
-            {!sections && cells.map((c) => (
-              <polygon
-                key={c.i}
-                data-i={c.i}
-                class={`ch${c.low ? ' low' : ''}${marks?.has(c.i) ? ' unk' : ''}${highlight && c.i >= highlight.start && c.i < highlight.end ? ' hl' : ''}`}
-                points={c.points}
-              />
-            ))}
+            {!sections && lineBoxes}
+            {!sections && charCells}
             {focus && <circle class="focus-dot" cx={focus.x} cy={focus.y} r={unit * 1.6} />}
             {drag && (
               <rect class="sel-rect" x={Math.min(drag.x0, drag.x1)} y={Math.min(drag.y0, drag.y1)} width={Math.abs(drag.x1 - drag.x0)} height={Math.abs(drag.y1 - drag.y0)} />
@@ -650,13 +661,16 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
  * "New words": marks the words on the page that aren't in the user's Anki cards (within the
  * frequency range chosen in Settings). Pressing it again takes the marks away.
  */
-// Pages read ahead of the one on screen get their new words worked out ahead too.
-setPageReadHook((ref, pageNo, text) => prepareNewWords(`${ref}|${pageNo}`, text));
+// Fast mode: pages read ahead of the one on screen get their new words worked out ahead too.
+setPageReadHook((ref, pageNo, text) => { if (settings.value.speed === 'fast') prepareNewWords(`${ref}|${pageNo}`, text); });
 
 /** The known-words list in use this session (read from Anki once; a hold on the button reads it again). */
 let sessionKnown: Set<string> | null = null;
+/** The profile `sessionKnown` and `lastFilter` belong to: another profile has its own words. */
+let knownProfile = '';
 async function toggleNewWords(resync = false) {
   if (reviewFilter.value && !resync) { reviewFilter.value = null; return; }
+  if (knownProfile !== settings.value.profile) { knownProfile = settings.value.profile; sessionKnown = null; lastFilter = null; }
   const { min, max } = settings.value.review;
   const bounds = { min: min > 0 ? min : undefined, max: max > 0 ? max : undefined };
   const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((w) => b.has(w));

@@ -38,6 +38,15 @@ export function SettingsView() {
 
       <section class="card">
         <h2>OCR</h2>
+        <div class="field">
+          <span>Speed</span>
+          <div class="segmented" data-testid="speed">
+            {(['normal', 'fast'] as const).map((t) => (
+              <button key={t} class={st.speed === t ? 'active' : ''} onClick={() => updateSettings((s) => (s.speed = t))}>{t === 'normal' ? 'Normal' : 'Fast'}</button>
+            ))}
+          </div>
+          {st.speed === 'fast' && <small class="muted">Uses more battery</small>}
+        </div>
         <label class="field">
           <span>Engine</span>
           <select value={st.ocr.engine} onChange={(e) => updateSettings((s) => (s.ocr.engine = (e.target as HTMLSelectElement).value as 'local' | 'cloud'))}>

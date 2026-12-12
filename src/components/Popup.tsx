@@ -12,7 +12,7 @@ import type { YKanji, YKanjiMeta } from '../lib/yomitan/types';
 import { pitchHtml, downstepPosition } from '../lib/pitch';
 import { BUILTIN_KANJIDIC } from '../lib/settings';
 import { enabledDictionaries, lookupAt } from '../dictionaries';
-import { markerValues, miningContext, quickMine } from '../mining';
+import { duplicateValues, miningContext, quickMine } from '../mining';
 import { scan, settings, showToast, type Scan, textLang } from '../store';
 import { correctChar } from '../scanActions';
 
@@ -71,11 +71,15 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
     let cancelled = false;
     const s = doc ?? scan.value!;
     const ctx = miningContext(s, index, st.display.hardLineBreaks);
+    // (Results that would be the same card are asked about once.)
+    const asked = new Map<string, Promise<number[]>>();
     Promise.all(
       results.slice(0, 10).map(async (r) => {
         try {
-          const values = await markerValues(r, { ...ctx, source: s.source });
-          return [key(r), await findDuplicates(st, values)] as const;
+          const values = await duplicateValues(r, { ...ctx, source: s.source });
+          const same = JSON.stringify(values);
+          if (!asked.has(same)) asked.set(same, findDuplicates(st, values));
+          return [key(r), await asked.get(same)!] as const;
         } catch {
           return [key(r), [] as number[]] as const;
         }
@@ -221,10 +225,11 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
           {!nested && isKanji(tapped) && <button class="button small" onClick={() => setKanji(tapped)}>Kanji</button>}
         </div>
       ) : (
-        results.map((r) => (
+        results.map((r, n) => (
           <EntryView
             key={key(r)}
             r={r}
+            checkAudioNow={n < 3}
             tags={tags}
             anki={anki[key(r)]}
             onKanji={setKanji}
@@ -243,7 +248,9 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
 
 const key = (r: TermResult) => r.expression + '\u0000' + r.reading;
 
-function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, marked, onMark }: {
+function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, marked, onMark, checkAudioNow }: {
+  /** Whether a recording exists is checked for the first few entries only (the others find out when played). */
+  checkAudioNow: boolean;
   r: TermResult; tags: Record<string, string>; anki?: AnkiState; onKanji: (c: string) => void;
   onAdd: (force?: 'new' | 'overwrite') => void; onEdit: () => void; onView: (id: number) => void; canMine: boolean;
   /** Marked to go onto another entry's card (a long press on ＋ marks and unmarks). */
@@ -258,12 +265,13 @@ function EntryView({ r, tags, anki, onKanji, onAdd, onEdit, onView, canMine, mar
   const [audio, setAudio] = useState<AudioStatus>('checking');
   useEffect(() => {
     if (zh) { setAudio(typeof speechSynthesis === 'undefined' ? 'missing' : 'ok'); return; }
+    if (!checkAudioNow) { setAudio('unknown'); return; }
     let live = true;
     const c = checkAudio(url);
     setAudio(c.status);
     c.ready.then((s) => live && setAudio(s));
     return () => { live = false; };
-  }, [url, zh]);
+  }, [url, zh, checkAudioNow]);
   const play = () => {
     if (!zh) { playAudio(url); return; }
     const u = new SpeechSynthesisUtterance(r.expression);

@@ -18,7 +18,8 @@ export function rasterize(source: CanvasImageSource, rect: Rect, outW: number, o
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, outW, outH);
-  ctx.imageSmoothingEnabled = true;
+  // (A same-size copy needs no smoothing.)
+  ctx.imageSmoothingEnabled = outW !== Math.round(rect.w) || outH !== Math.round(rect.h);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, outW, outH);
   const img = ctx.getImageData(0, 0, outW, outH);
@@ -39,6 +40,8 @@ class Lane {
   readonly ready: Promise<string>;
   /** Line reads in progress on this worker. */
   busy = 0;
+  /** Nothing asked of it is unanswered. */
+  get idle() { return !this.pending.size; }
   private pending = new Map<number, Pending>();
 
   constructor(helper: boolean, onProgress: (p: { file: string; loaded: number; total: number }) => void) {
@@ -69,6 +72,7 @@ class Lane {
  * How many extra workers find and read lines alongside the main one. Each holds its own copy
  * of the models (tens of MB), so it depends on the device's cores and memory.
  */
+let fast = false;
 function helperCount(): number {
   // (Tests and experiments can say how many helpers to use.)
   const forced = (globalThis as { __mmHelpers?: number }).__mmHelpers;
@@ -79,7 +83,8 @@ function helperCount(): number {
   // (The browser reports memory as a class, 8 being the highest: 8 GB or more.)
   const byCores = cores >= 8 ? 3 : cores >= 4 ? 1 : 0;
   const byMem = mem <= 2 ? 0 : mem <= 4 ? 1 : mem < 8 ? 2 : 3;
-  return Math.min(byCores, byMem);
+  // (Outside fast mode one helper at most: the second worker is most of the gain.)
+  return Math.min(byCores, byMem, fast ? 3 : 1);
 }
 
 class LocalEngine {
@@ -102,14 +107,37 @@ class LocalEngine {
     main.ready.then(() => {
       this.lanes.push(main);
       // Helpers load after the main worker (their model comes from the browser's cache by then).
-      const n = helperCount();
-      this.concurrency = 1 + n;
-      for (let i = 0; i < n; i++) {
-        const h = new Lane(true, () => {});
-        h.ready.then(() => { this.lanes.push(h); this.release(); }, (e) => { this.concurrency = Math.max(1, this.concurrency - 1); console.warn('OCR helper', e); });
-      }
+      this.fit();
     }, () => { this.ready = null; this.main = null; });
     return this.ready;
+  }
+
+  private helpers: Lane[] = [];
+  /** As many helpers as the device and the mode call for: more are started, extra ones let go once idle. */
+  private fit() {
+    const n = helperCount();
+    this.concurrency = 1 + n;
+    while (this.helpers.length > n) {
+      const h = this.helpers.pop()!;
+      this.lanes = this.lanes.filter((l) => l !== h);
+      const t = setInterval(() => { if (h.idle) { clearInterval(t); h.worker.terminate(); } }, 500);
+    }
+    while (this.helpers.length < n) {
+      const h = new Lane(true, () => {});
+      this.helpers.push(h);
+      h.ready.then(() => { if (this.helpers.includes(h)) { this.lanes.push(h); this.release(); } }, (e) => {
+        this.helpers = this.helpers.filter((x) => x !== h);
+        this.concurrency = Math.max(1, this.concurrency - 1);
+        console.warn('OCR helper', e);
+      });
+    }
+  }
+
+  /** Fast mode on or off. */
+  setFast(on: boolean) {
+    if (fast === on) return;
+    fast = on;
+    if (this.lanes.length) this.fit();
   }
 
   private async request<T extends WorkerResponse>(msg: WorkerRequest & { id: number }, transfer: Transferable[] = []): Promise<T> {
@@ -175,7 +203,9 @@ class LocalEngine {
     await Promise.all(lanes.slice(0, k).map(async (lane, i) => {
       const a = Math.max(0, cuts[i] - MARGIN), b = Math.min(long, cuts[i + 1] + MARGIN);
       const band = cropRGBA(det, tall ? 0 : a, tall ? a : 0, tall ? det.width : b - a, tall ? b - a : det.height);
-      const m = await lane.request<Extract<WorkerResponse, { type: 'prob' }>>({ type: 'detProb', id: this.nextId++, det: band }, [band.data.buffer]);
+      // (Counted as busy, so lines of another page go to a worker that is free.)
+      lane.busy++;
+      const m = await lane.request<Extract<WorkerResponse, { type: 'prob' }>>({ type: 'detProb', id: this.nextId++, det: band }, [band.data.buffer]).finally(() => { lane.busy--; this.release(); });
       if (m.width !== band.width || m.height !== band.height) throw new Error('Unexpected detector output size');
       for (let p = cuts[i]; p < cuts[i + 1]; p++) {
         if (tall) prob.set(m.data.subarray((p - a) * m.width, (p - a + 1) * m.width), p * det.width);

@@ -483,6 +483,10 @@ export async function sendToAnkiConnect(settings: Settings, note: MinedNote, for
   if (!a.deck || !a.model) throw new Error('Choose a deck and note type in Settings → Anki first.');
   const c = client(settings);
   const values = { ...note.fields };
+  // Already in Anki? Asked first, so nothing is uploaded for a card that won't be added.
+  const behavior = force ?? a.duplicateBehavior;
+  const dupes = a.checkForDuplicates && behavior !== 'new' ? await findDuplicates(settings, note.fields) : [];
+  if (dupes.length && behavior === 'prevent') throw new Error(`「${values.expression}」 is already in Anki.`);
   const imageFields = new Set([...usesMarker(a.fields, 'image'), ...usesMarker(a.fields, 'screenshot'), ...usesMarker(a.fields, 'clipboard-image')]);
   let img = '';
   let warning: string | undefined;
@@ -506,11 +510,8 @@ export async function sendToAnkiConnect(settings: Settings, note: MinedNote, for
     ? settings.language !== 'ja' ? undefined : [{ url: audioUrl(values.expression, values.reading), filename: `mobilemining_${values.reading}_${values.expression}.mp3`, skipHash: JPOD_MISSING_AUDIO_MD5, fields: audioFields }]
     : undefined;
 
-  const behavior = force ?? a.duplicateBehavior;
   if (a.checkForDuplicates && behavior !== 'new') {
-    const dupes = await findDuplicates(settings, note.fields);
     if (dupes.length) {
-      if (behavior === 'prevent') throw new Error(`「${values.expression}」 is already in Anki.`);
       // overwrite: only replace fields that have a new non-empty value (Yomitan's "coalesce")
       const update: Record<string, unknown> = { id: dupes[0], modelName: a.model, fields: Object.fromEntries(Object.entries(fields).filter(([, v]) => v)) };
       if (audio) update.audio = audio;

@@ -263,15 +263,21 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
     const reading = toHiragana(g.reading);
     const target = e.k.map((k) => [...groups.values()].find((h) => h !== g && h.expression === k.t && toHiragana(h.reading) === reading)).find(Boolean);
     if (!target) continue;
-    for (const id of g.defIds) {
+    // The built-in definitions move over, each once; what other dictionaries say about the kana
+    // form stays with the kana form.
+    for (const d of g.definitions) {
+      if (d.dict !== BUILTIN_DICT) continue;
+      const id = 'b' + d.sequence;
       if (target.defIds.has(id)) continue;
       target.defIds.add(id);
-      target.definitions.push(...g.definitions.filter((d) => d.dict === BUILTIN_DICT));
+      target.definitions.push(d);
     }
     if (!target.entry) Object.assign(target, { entry: e, senses: g.senses, alternates: e.k.map((k) => k.t).filter((t) => t !== target.expression) });
     target.common ||= g.common;
     target.priority = Math.min(target.priority, g.priority);
-    groups.delete(g.key);
+    const rest = g.definitions.filter((d) => d.dict !== BUILTIN_DICT);
+    if (rest.length) { g.definitions = rest; for (const id of [...g.defIds]) if (id.startsWith('b')) g.defIds.delete(id); }
+    else groups.delete(g.key);
   }
 
   const results = [...groups.values()];

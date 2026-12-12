@@ -48,9 +48,11 @@ export function MultiScan({ onClose, add }: { onClose: () => void; add?: boolean
     taking.current = true;
     v.pause();
     const c = document.createElement('canvas');
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    c.getContext('2d')!.drawImage(v, 0, 0);
+    // (No larger than the reader uses.)
+    const k = Math.min(1, 3000 / Math.max(v.videoWidth, v.videoHeight));
+    c.width = Math.round(v.videoWidth * k);
+    c.height = Math.round(v.videoHeight * k);
+    c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height);
     setShot({ blob: new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.92)) });
   };
   const drop = () => {

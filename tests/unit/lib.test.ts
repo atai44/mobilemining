@@ -289,3 +289,74 @@ describe('new-word marks', () => {
     expect([...marksOf(spans, known).marks]).toEqual([5, 6, 12, 13]);
   });
 });
+
+describe('review fixes', () => {
+  it('half-width katakana take a voicing mark only where the voiced kana exists', async () => {
+    const { normalizeText } = await import('../../src/lib/kana');
+    expect(normalizeText('ｳﾞｧｲｵﾘﾝ')).toBe('ヴァイオリン');
+    expect(normalizeText('ｶﾞﾊﾟ')).toBe('ガパ');
+    expect(normalizeText('ｱﾞ')).toBe('アﾞ');
+  });
+  it('image sizes from a dictionary cannot break out of the style attribute', async () => {
+    const { renderGlossaryItem } = await import('../../src/lib/yomitan/render');
+    const html = renderGlossaryItem({ type: 'image', path: 'a.png', width: '10px" onerror="alert(1)" data-x="' } as never, { dict: 'd' } as never);
+    expect(html).not.toContain('onerror="');
+    expect(renderGlossaryItem({ type: 'image', path: 'a.png', width: 12, height: 3 } as never, { dict: 'd' } as never)).toContain('width:12px;height:3px');
+  });
+});
+
+describe('OCR hot paths give the same output as the plain versions', () => {
+  it('ctcDecode', async () => {
+    const { ctcDecode } = await import('../../src/lib/ocr/pipeline');
+    const T = 60, C = 400;
+    let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const data = new Float32Array(T * C);
+    for (let t = 0; t < T; t++) {
+      const kind = rnd();
+      const row = new Float32Array(C);
+      if (kind < 0.6) { row[0] = 0.9 + rnd() * 0.09; row[1 + Math.floor(rnd() * (C - 1))] = 1 - row[0]; }
+      else if (kind < 0.8) { const c = 1 + Math.floor(rnd() * (C - 1)); row[c] = 0.999; row[0] = 0.001; }
+      else { let sum = 0; for (let c = 0; c < C; c++) { row[c] = rnd() ** 8; sum += row[c]; } for (let c = 0; c < C; c++) row[c] /= sum; }
+      data.set(row, t * C);
+    }
+    const dict = Array.from({ length: C }, (_, i) => (i ? String.fromCodePoint(0x4e00 + i) : ''));
+    // The plain decode: best class per step, every alternative of 0.5% or more looked for.
+    const plain: { c: string; p: number; t: number; alts?: { c: string; p: number }[] }[] = [];
+    let prev = 0;
+    for (let t = 0; t < T; t++) {
+      let best = 0, bestP = -Infinity;
+      for (let c = 0; c < C; c++) if (data[t * C + c] > bestP) { bestP = data[t * C + c]; best = c; }
+      if (best !== 0 && best !== prev) {
+        const top = Array.from({ length: C - 1 }, (_, i) => ({ c: i + 1, p: data[t * C + i + 1] })).filter((a) => a.c !== best && a.p >= 0.005).sort((a, b) => b.p - a.p).slice(0, 12);
+        const alts = top.filter((a, i) => i < 5 || a.p >= 0.05).map((a) => ({ c: dict[a.c], p: a.p }));
+        plain.push({ c: dict[best], p: bestP, t, ...(alts.length ? { alts } : {}) });
+      }
+      prev = best;
+    }
+    expect(ctcDecode({ data, dims: [1, T, C] }, dict)).toEqual(plain);
+    expect(plain.length).toBeGreaterThan(5);
+  });
+  it('recTensor', async () => {
+    const { recTensor } = await import('../../src/lib/ocr/pipeline');
+    const w = 200, h = 90, data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < data.length; i++) data[i] = (i * 2654435761) >>> 24;
+    for (const quad of [[{ x: 5, y: 8 }, { x: 190, y: 20 }, { x: 186, y: 70 }, { x: 1, y: 58 }], [{ x: -3, y: 30 }, { x: 40, y: 30 }, { x: 40, y: 44 }, { x: -3, y: 44 }]] as const) {
+      const out = recTensor({ data, width: w, height: h }, quad as never);
+      const [, , H, W] = out.dims, plane = H * W;
+      const [p0, p1, , p3] = quad, du = { x: p1.x - p0.x, y: p1.y - p0.y }, dv = { x: p3.x - p0.x, y: p3.y - p0.y };
+      const ss = Math.max(Math.hypot(du.x, du.y) / W, Math.hypot(dv.x, dv.y) / H) > 1.8 ? 2 : 1;
+      const px = (x: number, y: number, c: number) => {
+        x = Math.min(Math.max(x, 0), w - 1); y = Math.min(Math.max(y, 0), h - 1);
+        const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(x0 + 1, w - 1), y1 = Math.min(y0 + 1, h - 1), fx = x - x0, fy = y - y0;
+        return (data[(y0 * w + x0) * 4 + c] * (1 - fx) + data[(y0 * w + x1) * 4 + c] * fx) * (1 - fy) + (data[(y1 * w + x0) * 4 + c] * (1 - fx) + data[(y1 * w + x1) * 4 + c] * fx) * fy;
+      };
+      let worst = 0;
+      for (let y = 0; y < H; y += 5) for (let x = 0; x < W; x += 3) for (let c = 0; c < 3; c++) {
+        let v = 0;
+        for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) v += px(p0.x + ((x + (sx + 0.5) / ss) / W) * du.x + ((y + (sy + 0.5) / ss) / H) * dv.x - 0.5, p0.y + ((x + (sx + 0.5) / ss) / W) * du.y + ((y + (sy + 0.5) / ss) / H) * dv.y - 0.5, c);
+        worst = Math.max(worst, Math.abs(out.data[(2 - c) * plane + y * W + x] - (v / (ss * ss * 127.5) - 1)));
+      }
+      expect(worst).toBeLessThan(1e-6);
+    }
+  });
+});

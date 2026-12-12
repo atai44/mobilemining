@@ -37,7 +37,7 @@ export function NotesView() {
    * ones as not sent, so they can be sent again.
    */
   const resync = async (quiet: boolean) => {
-    const added = (await listNotes()).filter((n) => n.status === 'added' && n.ankiNoteId);
+    const added = (await listNotes()).filter((n) => n.status === 'added' && n.ankiNoteId && (n.profile ?? 'ja') === settings.value.profile);
     if (!canSend || !added.length) { if (!quiet) showToast('Nothing to check', 'info'); return; }
     try {
       const alive = new Set(await client(st).existingNotes(added.map((n) => n.ankiNoteId!)));
@@ -126,7 +126,7 @@ function NoteItem({ n, canSend, onSend, onDelete, onView, onScan }: { n: MinedNo
   }, [n.image]);
   return (
     <li class="note">
-      {url && <img src={url} alt="" class="note-thumb" />}
+      {url && <img src={url} alt="" class="note-thumb" loading="lazy" decoding="async" />}
       <div class="note-body">
         <div class="note-word" lang={textLang()}>
           <span dangerouslySetInnerHTML={{ __html: n.fields.furigana ?? n.fields['furigana-html'] ?? n.fields.expression }} />

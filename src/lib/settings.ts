@@ -36,6 +36,8 @@ export interface Settings {
   profiles: Record<string, Profile>;
   /** Built-in dictionaries the user took off the device (not installed again by themselves). */
   removedBuiltins?: string[];
+  /** Fast: more workers, and more read ahead of time, at the battery's expense. */
+  speed: 'normal' | 'fast';
   zh: {
     /** Taiwan's pronunciation first where it differs from the mainland's. */
     taiwan: boolean;
@@ -105,6 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   profileList: [{ id: 'ja', name: '日本語', language: 'ja' }],
   language: 'ja',
   profiles: {},
+  speed: 'normal',
   zh: { taiwan: false },
   ocr: { engine: 'local', orientation: 'auto', detMaxSide: 1536, boxThresh: 0.5, unclipRatio: 1.5, cloudApiKey: '', autoRotate: true },
   display: { fontSize: 22, vertical: false, highlightLowConfidence: true, hardLineBreaks: false, furigana: 'ruby', theme: 'auto', highlight: '#facc15' },

@@ -192,16 +192,6 @@ function sampleStrip(src: RGBAImage, p0: Point, du: Point, dv: Point, outW: numb
   const stepU = Math.hypot(du.x, du.y) / outW;
   const stepV = Math.hypot(dv.x, dv.y) / outH;
   const ss = Math.max(stepU, stepV) > 1.8 ? 2 : 1;
-  const px = (x: number, y: number, c: number) => {
-    x = Math.min(Math.max(x, 0), sw - 1);
-    y = Math.min(Math.max(y, 0), sh - 1);
-    const x0 = Math.floor(x), y0 = Math.floor(y);
-    const x1 = Math.min(x0 + 1, sw - 1), y1 = Math.min(y0 + 1, sh - 1);
-    const fx = x - x0, fy = y - y0;
-    const a = data[(y0 * sw + x0) * 4 + c], b = data[(y0 * sw + x1) * 4 + c];
-    const cc = data[(y1 * sw + x0) * 4 + c], d = data[(y1 * sw + x1) * 4 + c];
-    return (a * (1 - fx) + b * fx) * (1 - fy) + (cc * (1 - fx) + d * fx) * fy;
-  };
   for (let y = 0; y < outH; y++) {
     for (let x = 0; x < outW; x++) {
       let r = 0, g = 0, b = 0;
@@ -209,9 +199,16 @@ function sampleStrip(src: RGBAImage, p0: Point, du: Point, dv: Point, outW: numb
         for (let sx = 0; sx < ss; sx++) {
           const u = (x + (sx + 0.5) / ss) / outW;
           const v = (y + (sy + 0.5) / ss) / outH;
-          const X = p0.x + u * du.x + v * dv.x - 0.5;
-          const Y = p0.y + u * du.y + v * dv.y - 0.5;
-          r += px(X, Y, 0); g += px(X, Y, 1); b += px(X, Y, 2);
+          // Bilinear sample of the three colours at once (the four pixels are found once).
+          const X = Math.min(Math.max(p0.x + u * du.x + v * dv.x - 0.5, 0), sw - 1);
+          const Y = Math.min(Math.max(p0.y + u * du.y + v * dv.y - 0.5, 0), sh - 1);
+          const x0 = Math.floor(X), y0 = Math.floor(Y);
+          const x1 = Math.min(x0 + 1, sw - 1), y1 = Math.min(y0 + 1, sh - 1);
+          const fx = X - x0, fy = Y - y0, gx = 1 - fx, gy = 1 - fy;
+          const i00 = (y0 * sw + x0) * 4, i01 = (y0 * sw + x1) * 4, i10 = (y1 * sw + x0) * 4, i11 = (y1 * sw + x1) * 4;
+          r += (data[i00] * gx + data[i01] * fx) * gy + (data[i10] * gx + data[i11] * fx) * fy;
+          g += (data[i00 + 1] * gx + data[i01 + 1] * fx) * gy + (data[i10 + 1] * gx + data[i11 + 1] * fx) * fy;
+          b += (data[i00 + 2] * gx + data[i01 + 2] * fx) * gy + (data[i10 + 2] * gx + data[i11 + 2] * fx) * fy;
         }
       }
       const k = ss * ss * 127.5;
@@ -303,11 +300,14 @@ export function ctcDecode(out: Tensor, dict: string[], altCount = 12): (OcrChar 
   let prev = 0;
   for (let t = 0; t < T; t++) {
     const off = t * C;
+    // Most timesteps are a confident blank: the scores sum to 1, so above a half nothing beats it.
+    if (d[off] > 0.5) { prev = 0; continue; }
     let best = 0, bestP = -Infinity;
     for (let c = 0; c < C; c++) if (d[off + c] > bestP) { bestP = d[off + c]; best = c; }
     if (best !== 0 && best !== prev) {
       const top: { c: number; p: number }[] = [];
-      for (let c = 1; c < C; c++) {
+      // (Likewise, beside a near-certain character no alternative reaches the 0.5% that is kept.)
+      for (let c = bestP > 0.996 ? C : 1; c < C; c++) {
         const p = d[off + c];
         if (c === best || p < 0.005) continue;
         if (top.length < altCount || p > top[top.length - 1].p) {

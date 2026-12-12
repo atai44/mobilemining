@@ -335,17 +335,20 @@ async function writeDictionary(
   // Media referenced by structured content (images), plus the optional dictionary stylesheet.
   let styles: string | undefined;
   const mediaNames = names.filter((n) => n.startsWith(prefix) && !n.endsWith('/') && !n.endsWith('.json') && n !== indexName);
-  const media: { dict: string; path: string; blob: Blob }[] = [];
-  for (const name of mediaNames) {
-    const path = name.slice(prefix.length);
-    if (path === 'styles.css') { styles = decoder.decode(readEntry(zip, name)); continue; }
-    const ext = path.split('.').pop()?.toLowerCase() ?? '';
-    if (!MIME[ext]) continue;
-    media.push({ dict, path, blob: new Blob([readEntry(zip, name) as BlobPart], { type: MIME[ext] }) });
-    if (media.length % 200 === 0) onProgress(`Importing media for ${dict}`, media.length, mediaNames.length);
+  if (mediaNames.includes(prefix + 'styles.css')) styles = decoder.decode(readEntry(zip, prefix + 'styles.css'));
+  const wanted = mediaNames.filter((n) => MIME[n.split('.').pop()?.toLowerCase() ?? '']);
+  // A batch at a time: the archive is gone through once per batch (not once per file), each batch
+  // is stored before the next is unpacked, and the page stays responsive in between.
+  const BATCH = 150;
+  for (let at = 0; at < wanted.length; at += BATCH) {
+    const batch = new Set(wanted.slice(at, at + BATCH));
+    const files = unzipSync(zip, { filter: (f) => batch.has(f.name) });
+    const media = Object.entries(files).map(([name, data]) => ({ dict, path: name.slice(prefix.length), blob: new Blob([data as BlobPart], { type: MIME[name.split('.').pop()!.toLowerCase()] }) }));
+    if (media.length) await putAll('media', media);
+    counts.media += media.length;
+    onProgress(`Importing media for ${dict}`, Math.min(at + BATCH, wanted.length), wanted.length);
+    await yieldToUi();
   }
-  if (media.length) await putAll('media', media);
-  counts.media = media.length;
 
   const { tagMeta: _tm, ...rest } = index;
   const record: DictionaryRecord = { ...rest, title: dict, revision: String(index.revision), importDate: Date.now(), styles, counts, kinds: [...kinds] };

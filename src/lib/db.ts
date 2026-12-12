@@ -70,10 +70,16 @@ export function openDb(): Promise<IDBDatabase> {
         db.createObjectStore('scanFiles');
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Another tab wants to upgrade the database: let go of it (it is opened again when next needed).
+      req.result.onversionchange = () => { req.result.close(); dbPromise = null; };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('Database is open in another tab; close it and reload.'));
   });
+  // A failure isn't kept: the next call tries again.
+  dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
 
@@ -209,6 +215,7 @@ export async function installDictionaries(base: string, onProgress: InstallProgr
 
   const tags = await (await fetch(base + 'dict/tags.json')).json();
   await setMeta('tags', tags);
+  tagCache = null;
   await setMeta('dicts', {
     ...(await dictStatus()),
     jmdict: { version: jm.version, count: jm.entries.length },

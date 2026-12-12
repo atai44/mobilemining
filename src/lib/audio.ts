@@ -7,11 +7,20 @@ export type AudioStatus = 'checking' | 'ok' | 'missing' | 'unknown';
 
 interface Clip { el: HTMLAudioElement; status: AudioStatus; ready: Promise<AudioStatus> }
 const clips = new Map<string, Clip>();
+const MAX_CLIPS = 40;
 
 /** Starts loading the clip's metadata (once per URL) and reports whether it is a real recording. */
 export function checkAudio(url: string): Clip {
   let c = clips.get(url);
-  if (c) return c;
+  if (c) { clips.delete(url); clips.set(url, c); return c; } // most recently used last
+  // Browsers allow only so many players: the oldest are let go.
+  while (clips.size >= MAX_CLIPS) {
+    const [old, gone] = clips.entries().next().value!;
+    clips.delete(old);
+    gone.el.pause();
+    gone.el.removeAttribute('src');
+    gone.el.load();
+  }
   const el = new Audio();
   el.preload = 'metadata';
   const clip: Clip = { el, status: 'checking', ready: Promise.resolve('checking') };

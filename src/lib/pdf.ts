@@ -13,6 +13,7 @@ function pdfjs(): Promise<PdfJs> {
     L.GlobalWorkerOptions.workerSrc = worker.default;
     return L;
   })();
+  lib.catch(() => { lib = null; });
   return lib;
 }
 
@@ -143,6 +144,7 @@ export async function renderPage(doc: PDFDocumentProxy, n: number, maxSide = 240
     else { flush(); cur = [g]; }
   }
   flush();
+  page.cleanup(); // the page's fonts and drawing instructions aren't needed again
   return { canvas, lines, textChars: lines.reduce((n, l) => n + l.chars.length, 0) };
 }
 
@@ -150,5 +152,6 @@ export async function renderPage(doc: PDFDocumentProxy, n: number, maxSide = 240
 export async function pageText(doc: PDFDocumentProxy, n: number): Promise<string> {
   const page = await doc.getPage(n);
   const tc = await page.getTextContent();
+  page.cleanup();
   return tc.items.map((it) => ('str' in it ? it.str : '')).join('').normalize('NFC').replace(/[︐-︙︰-﹏]/g, (c) => c.normalize('NFKC'));
 }

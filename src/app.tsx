@@ -39,7 +39,7 @@ export function App() {
     handed();
     window.addEventListener('mobileminingLookup', handed);
     // Android app: the back button goes back to the capture screen, then leaves the app.
-    if (!isNative()) return;
+    if (!isNative()) return () => window.removeEventListener('mobileminingLookup', handed);
     let remove: (() => void) | undefined;
     import('@capacitor/app').then(({ App: NativeApp }) =>
       NativeApp.addListener('backButton', () => {
@@ -48,7 +48,7 @@ export function App() {
         else NativeApp.minimizeApp();
       }).then((h) => { remove = () => h.remove(); }),
     );
-    return () => remove?.();
+    return () => { remove?.(); window.removeEventListener('mobileminingLookup', handed); };
   }, []);
 
   const v = view.value;

@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals';
 import { localEngine, recognize, type Rect } from './lib/ocr/client';
 import { autoLookup, charCells, opening, scan, settings, view, ocrState, showToast, textFromLines, trimLine, type Scan } from './store';
 import type { OcrLine, Orientation, Point } from './lib/ocr/types';
@@ -14,6 +15,9 @@ import { diag, dicts, refreshSavedScans, savedScans } from './store';
 import { deleteScan, getScan, putScan, type PageSnap, type SavedScan } from './lib/db';
 
 const MAX_SIDE = 3000;
+
+// Fast mode: the reader gets more workers (and gives them back).
+effect(() => localEngine.setFast(settings.value.speed === 'fast'));
 
 export function ensureOcrEngine(): Promise<void> {
   if (settings.value.ocr.engine === 'cloud') return Promise.resolve();
@@ -42,9 +46,10 @@ async function toCanvas(blob: Blob): Promise<HTMLCanvasElement> {
     // Older Safari: decode through an <img>
     bmp = await new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error('Could not decode this image.'));
-      img.src = URL.createObjectURL(blob);
+      const u = URL.createObjectURL(blob);
+      img.onload = () => { URL.revokeObjectURL(u); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(u); reject(new Error('Could not decode this image.')); };
+      img.src = u;
     });
   }
   const w = 'naturalWidth' in bmp ? bmp.naturalWidth : bmp.width;
@@ -53,7 +58,8 @@ async function toCanvas(blob: Blob): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * s);
   canvas.height = Math.round(h * s);
-  const ctx = canvas.getContext('2d')!;
+  // (The reader takes pixels out of this canvas line by line: kept where that is cheap.)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   if ('close' in bmp) bmp.close();
@@ -122,7 +128,7 @@ function rotateCanvas(src: HTMLCanvasElement, ccw: number): HTMLCanvasElement {
   const quarter = ((ccw / 90) % 4 + 4) % 4;
   c.width = quarter % 2 ? src.height : src.width;
   c.height = quarter % 2 ? src.width : src.height;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.translate(c.width / 2, c.height / 2);
   ctx.rotate((-quarter * Math.PI) / 2);
   ctx.drawImage(src, -src.width / 2, -src.height / 2);
@@ -205,7 +211,7 @@ async function prefetchPdf(n: number) {
     else {
       pg.phase = 'read';
       let told = false;
-      const sess: OcrSession = new OcrSession(canvas, { ...o }, () => { scheduleRebuild(); if (sess.finished && !told) { told = true; aheadDone(n); } });
+      const sess: OcrSession = new OcrSession(canvas, { ...o }, () => { if (page === pg) scheduleRebuild(); if (sess.finished && !told) { told = true; aheadDone(n); } });
       pg.session = sess;
     }
     doc.ahead.add(n);
@@ -219,7 +225,7 @@ async function prefetchPdf(n: number) {
   }
 }
 /** How many pages beyond the one on screen are read ahead. */
-const AHEAD = 3;
+const ahead = () => (settings.value.speed === 'fast' ? 3 : 1);
 /** Told when a page that isn't on screen has been read: (document, page number, its text). */
 let pageReadHook: ((ref: string, pageNo: number, text: string[]) => void) | null = null;
 export const setPageReadHook = (fn: typeof pageReadHook) => { pageReadHook = fn; };
@@ -244,12 +250,12 @@ function aheadDone(n: number) {
   setTimeout(readAhead, 0);
 }
 
-/** Reads the next unread page within AHEAD of the page on screen, one at a time. */
+/** Reads the next unread page within ahead() of the page on screen, one at a time. */
 function readAhead() {
   const doc = pdf;
   const cur = scan.value?.doc?.page;
   if (!doc || !cur || scan.value?.ref !== doc.ref) return;
-  for (let n = cur + 1; n <= Math.min(cur + AHEAD, doc.doc.numPages); n++) {
+  for (let n = cur + 1; n <= Math.min(cur + ahead(), doc.doc.numPages); n++) {
     if (pdfPages.has(n) || doc.snaps.has(n) || (doc.ahead.has(n) && n !== cur + 1)) continue;
     void prefetchPdf(n);
     return;
@@ -455,8 +461,9 @@ export async function findInPdf(query: string, onProgress?: (page: number, pages
       text = scan.value?.doc?.page === n ? scan.value.text.join('') : st ? linesText(snapOf(st.page, st.scan).lines) : doc.snaps.has(n) ? linesText(doc.snaps.get(n)!.lines) : '';
     }
     const flat = text.replace(/\s+/g, '');
-    const at = flat.indexOf(q.replace(/\s+/g, ''));
-    if (at >= 0) hits.push({ page: n, before: flat.slice(Math.max(0, at - 10), at), match: flat.slice(at, at + q.length), after: flat.slice(at + q.length, at + q.length + 14) });
+    const want = q.replace(/\s+/g, '');
+    const at = flat.indexOf(want);
+    if (at >= 0) hits.push({ page: n, before: flat.slice(Math.max(0, at - 10), at), match: flat.slice(at, at + want.length), after: flat.slice(at + want.length, at + want.length + 14) });
     if (n % 10 === 0) { onProgress?.(n, doc.doc.numPages); await new Promise((r) => setTimeout(r)); }
   }
   return hits;
@@ -475,7 +482,7 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   view.value = 'scan';
   try {
     const doc = await openPdf(await file.arrayBuffer(), BASE);
-    void pdf?.doc.cleanup();
+    void pdf?.doc.loadingTask.destroy().catch(() => {});
     pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map(), key: `${name}|${file.size}`, texts: new Map(), ahead: new Set() };
     // A PDF opens where it was left, saved or not.
     await showPdfPage(saved?.page ?? lastPages()[pdf.key] ?? 1);
@@ -499,7 +506,7 @@ export function openTextDoc(name: string, pages: string[], opts: { ref?: string;
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
   clearPdfPages();
-  void pdf?.doc.cleanup();
+  void pdf?.doc.loadingTask.destroy().catch(() => {});
   pdf = null;
   album = null;
   scan.value = null;
@@ -536,7 +543,7 @@ export function startAlbum(name = '', saved?: { ref: string; pages: Blob[]; snap
   page.session?.cancel();
   clearTurns();
   clearPdfPages();
-  void pdf?.doc.cleanup();
+  void pdf?.doc.loadingTask.destroy().catch(() => {});
   pdf = null;
   texts = null;
   album = { name: name || new Date().toLocaleString(), ref: saved?.ref ?? newRef(), pages: saved?.pages ?? [], snaps: saved?.snaps ?? new Map(), reading: new Map() };
@@ -692,7 +699,7 @@ export async function showPdfPage(n: number) {
 export async function openImage(blob: Blob, source = '', saved?: { ref: string; snap?: PageSnap }) {
   album = null;
   texts = null;
-  void pdf?.doc.cleanup();
+  void pdf?.doc.loadingTask.destroy().catch(() => {});
   pdf = null;
   // Go to the Read tab at once: decoding a camera photo takes a moment on a phone.
   page.session?.cancel();
@@ -731,7 +738,7 @@ export function openText(text: string, source = '', ref?: string) {
   page.session?.cancel();
   clearTurns();
   clearPdfPages();
-  void pdf?.doc.cleanup();
+  void pdf?.doc.loadingTask.destroy().catch(() => {});
   pdf = null;
   page = freshPage();
   const cps = Array.from(text.normalize('NFC'));
@@ -1348,15 +1355,18 @@ let turnAheadTimer: ReturnType<typeof setTimeout> | null = null;
  * Once a page has been read and nothing has happened for a few seconds, the next turn of it
  * (what ⟳ would show) is read in the background, so that pressing Turn shows it at once. Only
  * one turn ahead, and only on devices with memory to spare: each turn is a second copy of the photo.
+ * It costs a whole second reading, so only in fast mode, and only for a single photo (pages of a
+ * document are rarely turned).
  */
 function scheduleTurnAhead() {
+  if (settings.value.speed !== 'fast' || scan.value?.doc) return;
   if (turnAheadTimer || ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) < 4) return;
   turnAheadTimer = setTimeout(() => { turnAheadTimer = null; void turnAhead(); }, 4000);
 }
 async function turnAhead() {
   const s = scan.value;
   const next = (turn + 1) % 4;
-  if (!s?.canvas || settings.value.ocr.engine !== 'local' || turns.has(next) || areaJobs.size) return;
+  if (!s?.canvas || s.doc || settings.value.speed !== 'fast' || settings.value.ocr.engine !== 'local' || turns.has(next) || areaJobs.size) return;
   if (!(page.session ? page.session.finished : page.phase === 'done')) return;
   const here = turn;
   const stale = () => scan.value?.canvas !== s.canvas || turn !== here || turns.has(next);
@@ -1366,7 +1376,7 @@ async function turnAhead() {
   if (stale()) { URL.revokeObjectURL(url); return; }
   const pg = freshPage();
   pg.phase = 'read';
-  pg.session = new OcrSession(c, { ...settings.value.ocr }, () => scheduleRebuild());
+  pg.session = new OcrSession(c, { ...settings.value.ocr }, () => { if (page === pg) scheduleRebuild(); });
   turns.set(next, { page: pg, scan: { ...blankScan(c, url, s.source, s.ref), doc: s.doc } });
 }
 

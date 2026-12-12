@@ -51,6 +51,17 @@ export async function markerValues(result: TermResult, ctx: { sentence: string; 
   return values;
 }
 
+/**
+ * The values the duplicate check needs: it looks at the card's first field only, which is nearly
+ * always just the word. Then nothing else (definitions, styles, pitch graphs) is built.
+ */
+export async function duplicateValues(result: TermResult, ctx: Parameters<typeof markerValues>[1]): Promise<Record<string, string>> {
+  const tpl = Object.values(settings.value.anki.fields)[0] ?? '';
+  const used = [...tpl.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+  if (used.every((m) => m === 'expression' || m === 'reading')) return { expression: result.expression, reading: result.reading };
+  return markerValues(result, ctx);
+}
+
 /** Deck used when none was chosen. */
 export const DEFAULT_DECK = 'MobileMining';
 

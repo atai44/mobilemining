@@ -70,7 +70,7 @@ function epubChapters(zip: Record<string, Uint8Array>): string[][] {
   for (const ref of opf.getElementsByTagName('itemref')) {
     const href = items.get(ref.getAttribute('idref') ?? '');
     if (!href) continue;
-    const path = decodeURIComponent((base + href).split('#')[0]).replace(/[^/]+\/\.\.\//g, '');
+    const path = decodeURIComponent(new URL((base + href).split('#')[0], 'https://x/').pathname.slice(1)); // (resolves ../ however deep)
     const html = read(path);
     if (html) chapters.push(htmlParagraphs(html));
   }
@@ -89,8 +89,9 @@ function docxParagraphs(zip: Record<string, Uint8Array>): string[] {
 export async function readTextFile(file: Blob, name: string): Promise<string[]> {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (ext === 'epub') return paginate(epubChapters(unzipSync(bytes)));
-  if (ext === 'docx') return paginate([docxParagraphs(unzipSync(bytes))]);
+  // (Only the text is unpacked: not the pictures and fonts.)
+  if (ext === 'epub') return paginate(epubChapters(unzipSync(bytes, { filter: (f) => /\.(xml|opf|x?html?|ncx)$/i.test(f.name) })));
+  if (ext === 'docx') return paginate([docxParagraphs(unzipSync(bytes, { filter: (f) => f.name === 'word/document.xml' }))]);
   const text = decodeText(bytes);
   if (['srt', 'vtt', 'ass', 'ssa'].includes(ext)) return paginate([subtitleLines(text, ext).flatMap((c) => c.split('\n'))]);
   if (ext === 'html' || ext === 'htm') return paginate([htmlParagraphs(text)]);

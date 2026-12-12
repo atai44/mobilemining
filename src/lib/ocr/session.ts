@@ -89,6 +89,7 @@ export class OcrSession {
     this.gen++;
     this.detected = false;
     this.lines = [];
+    this.order = [];
     this.urgent = [];
     for (const w of this.waiters) w.resolve();
     this.waiters = [];
@@ -117,7 +118,7 @@ export class OcrSession {
       const i = this.urgent.shift()!;
       if (this.lines[i]?.status === 'pending') return i;
     }
-    return this.order.find((i) => this.lines[i].status === 'pending') ?? -1;
+    return this.order.find((i) => this.lines[i]?.status === 'pending') ?? -1;
   }
 
   private async loop() {
@@ -142,7 +143,7 @@ export class OcrSession {
       if (this.cancelled) return;
       if (gen !== this.gen) continue; // the page was turned meanwhile
       this.waiters = this.waiters.filter((w) => {
-        if ([...w.want].every((k) => this.lines[k].status === 'done')) { w.resolve(); return false; }
+        if ([...w.want].every((k) => !this.lines[k] || this.lines[k].status === 'done')) { w.resolve(); return false; }
         return true;
       });
       this.onUpdate(this);
@@ -158,6 +159,7 @@ export class OcrSession {
   /** Recognize these lines next; resolves when they are all done. */
   async prioritize(indices: number[]): Promise<void> {
     await this.ready;
+    if (this.cancelled) return;
     const want = new Set(indices.filter((i) => this.lines[i] && this.lines[i].status !== 'done'));
     if (!want.size) return;
     this.urgent.unshift(...want);
