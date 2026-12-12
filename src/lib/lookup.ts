@@ -276,7 +276,12 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
     target.common ||= g.common;
     target.priority = Math.min(target.priority, g.priority);
     const rest = g.definitions.filter((d) => d.dict !== BUILTIN_DICT);
-    if (rest.length) { g.definitions = rest; for (const id of [...g.defIds]) if (id.startsWith('b')) g.defIds.delete(id); }
+    if (rest.length) {
+      // What stays is only what the other dictionaries say: nothing of the built-in entry with it.
+      g.definitions = rest;
+      for (const id of [...g.defIds]) if (id.startsWith('b')) g.defIds.delete(id);
+      Object.assign(g, { entry: undefined, senses: [], alternates: [], priority: 1000, common: rest.some((d) => [...(d.termTags ?? []), ...(d.tags ?? [])].some((x) => COMMON_TAGS.has(x))) });
+    }
     else groups.delete(g.key);
   }
 

@@ -433,6 +433,12 @@ function quote(s: string): string {
 }
 
 /** Notes that duplicate this one (same first field, same note type, within the duplicate scope). */
+/** What the duplicate check looks for: the card's first field as it would be filled in ('' when there is nothing to check). */
+export function duplicateKey(settings: Settings, values: Record<string, string>): string {
+  const tpl = Object.values(settings.anki.fields)[0];
+  return tpl ? fillTemplate(tpl, { ...values, image: '', audio: '' }).replace(/<[^>]+>/g, '').trim() : '';
+}
+
 export async function findDuplicates(settings: Settings, values: Record<string, string>): Promise<number[]> {
   const a = settings.anki;
   if (!usesApi(settings) || !a.model || !a.checkForDuplicates) return [];

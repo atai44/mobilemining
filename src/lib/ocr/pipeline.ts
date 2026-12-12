@@ -298,16 +298,21 @@ export function ctcDecode(out: Tensor, dict: string[], altCount = 12): (OcrChar 
   const d = out.data;
   const chars: (OcrChar & { t: number })[] = [];
   let prev = 0;
+  // The shortcuts below hold for scores that sum to 1 per timestep (what this model gives):
+  // checked on the first one, so another kind of output is simply decoded the long way.
+  let sum = 0;
+  for (let c = 0; c < C && T > 0; c++) sum += d[c];
+  const unit = Math.abs(sum - 1) < 0.02;
   for (let t = 0; t < T; t++) {
     const off = t * C;
     // Most timesteps are a confident blank: the scores sum to 1, so above a half nothing beats it.
-    if (d[off] > 0.5) { prev = 0; continue; }
+    if (unit && d[off] > 0.5) { prev = 0; continue; }
     let best = 0, bestP = -Infinity;
     for (let c = 0; c < C; c++) if (d[off + c] > bestP) { bestP = d[off + c]; best = c; }
     if (best !== 0 && best !== prev) {
       const top: { c: number; p: number }[] = [];
       // (Likewise, beside a near-certain character no alternative reaches the 0.5% that is kept.)
-      for (let c = bestP > 0.996 ? C : 1; c < C; c++) {
+      for (let c = unit && bestP > 0.996 ? C : 1; c < C; c++) {
         const p = d[off + c];
         if (c === best || p < 0.005) continue;
         if (top.length < altCount || p > top[top.length - 1].p) {

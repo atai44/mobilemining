@@ -120,7 +120,7 @@ class LocalEngine {
     while (this.helpers.length > n) {
       const h = this.helpers.pop()!;
       this.lanes = this.lanes.filter((l) => l !== h);
-      const t = setInterval(() => { if (h.idle) { clearInterval(t); h.worker.terminate(); } }, 500);
+      const t = setInterval(() => { if (h.idle && !h.busy) { clearInterval(t); h.worker.terminate(); } }, 500);
     }
     while (this.helpers.length < n) {
       const h = new Lane(true, () => {});

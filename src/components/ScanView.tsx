@@ -629,8 +629,9 @@ function ImageReader({ highlight, onTap, onEmptyTap, onShowText }: {
               <polygon key={p.key} class={`pending${p.busy ? ' busy' : ''}`} points={p.quad.map((q) => `${q.x},${q.y}`).join(' ')} />
             ))}
             {/* Line outlines, drawn just outside the text so they don't cover it, on a faint halo so they show on any background. */}
-            {!sections && lineBoxes}
-            {!sections && charCells}
+            {/* Hidden, not taken out, while sections are edited: the same elements stay in place. */}
+            <g style={sections ? 'display:none' : undefined}>{lineBoxes}</g>
+            <g style={sections ? 'display:none' : undefined}>{charCells}</g>
             {focus && <circle class="focus-dot" cx={focus.x} cy={focus.y} r={unit * 1.6} />}
             {drag && (
               <rect class="sel-rect" x={Math.min(drag.x0, drag.x1)} y={Math.min(drag.y0, drag.y1)} width={Math.abs(drag.x1 - drag.x0)} height={Math.abs(drag.y1 - drag.y0)} />

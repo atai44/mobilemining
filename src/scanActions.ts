@@ -469,7 +469,10 @@ export async function findInPdf(query: string, onProgress?: (page: number, pages
   return hits;
 }
 
+/** Goes up with each thing opened: an earlier one still loading then steps aside. */
+let openSeq = 0;
 export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: string; snaps: Map<number, PageSnap>; page: number }) {
+  const seq = ++openSeq;
   album = null;
   texts = null;
   page.session?.cancel();
@@ -482,15 +485,18 @@ export async function openPdfFile(file: Blob, name = 'PDF', saved?: { ref: strin
   view.value = 'scan';
   try {
     const doc = await openPdf(await file.arrayBuffer(), BASE);
+    // Something else was opened meanwhile: this one is let go.
+    if (seq !== openSeq) { void doc.loadingTask.destroy().catch(() => {}); return; }
     void pdf?.doc.loadingTask.destroy().catch(() => {});
     pdf = { doc, name, ref: saved?.ref ?? newRef(), file, snaps: saved?.snaps ?? new Map(), key: `${name}|${file.size}`, texts: new Map(), ahead: new Set() };
     // A PDF opens where it was left, saved or not.
     await showPdfPage(saved?.page ?? lastPages()[pdf.key] ?? 1);
   } catch (e) {
+    if (seq !== openSeq) return;
     view.value = 'capture';
     throw e;
   } finally {
-    opening.value = null;
+    if (seq === openSeq) opening.value = null;
   }
 }
 
@@ -502,6 +508,7 @@ let texts: { name: string; ref: string; key: string; pages: string[] } | null = 
 /** Opens pages of plain text as a document on the Read tab, where it was left last time. */
 export function openTextDoc(name: string, pages: string[], opts: { ref?: string; key?: string; page?: number } = {}) {
   if (!pages.length) throw new Error('No text in this file');
+  openSeq++;
   page.session?.cancel();
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);
   clearTurns();
@@ -540,6 +547,7 @@ let albumBusy = false;
 
 /** Starts a new album (multi-scan). Photos are added with addAlbumPage and it is opened with openAlbum. */
 export function startAlbum(name = '', saved?: { ref: string; pages: Blob[]; snaps: Map<number, PageSnap> }) {
+  openSeq++;
   page.session?.cancel();
   clearTurns();
   clearPdfPages();
@@ -697,6 +705,7 @@ export async function showPdfPage(n: number) {
 }
 
 export async function openImage(blob: Blob, source = '', saved?: { ref: string; snap?: PageSnap }) {
+  openSeq++;
   album = null;
   texts = null;
   void pdf?.doc.loadingTask.destroy().catch(() => {});
@@ -732,6 +741,7 @@ export function textDoc(text: string): Scan {
 }
 
 export function openText(text: string, source = '', ref?: string) {
+  openSeq++;
   album = null;
   texts = null;
   if (scan.value?.url) URL.revokeObjectURL(scan.value.url);

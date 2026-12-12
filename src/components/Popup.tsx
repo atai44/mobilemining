@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { Definition, TermResult } from '../lib/lookup';
 import { getKanji, tagDescriptions, type Kanji } from '../lib/db';
 import { furiganaSegments, isKanji, kanaVariants } from '../lib/kana';
-import { audioUrl, findDuplicates, usesApi, viewNote } from '../lib/anki';
+import { audioUrl, duplicateKey, findDuplicates, usesApi, viewNote } from '../lib/anki';
 import { checkAudio, playAudio, type AudioStatus } from '../lib/audio';
 import { HandwritePad } from './HandwritePad';
 import { CardIcon, KeyboardIcon, PencilIcon, SpeakerIcon } from './icons';
@@ -77,7 +77,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
       results.slice(0, 10).map(async (r) => {
         try {
           const values = await duplicateValues(r, { ...ctx, source: s.source });
-          const same = JSON.stringify(values);
+          const same = duplicateKey(st, values);
           if (!asked.has(same)) asked.set(same, findDuplicates(st, values));
           return [key(r), await asked.get(same)!] as const;
         } catch {

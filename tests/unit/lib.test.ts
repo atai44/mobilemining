@@ -360,3 +360,21 @@ describe('OCR hot paths give the same output as the plain versions', () => {
     }
   });
 });
+
+describe('a kana match folded into its kanji entry', () => {
+  it('moves the built-in definition once and leaves other dictionaries with the kana form', async () => {
+    const y = (dict: string, expression: string, id: number) => ({ id, dict, expression, reading: 'たべる', definitionTags: [], rules: ['v1'], score: 0, glossary: ['to eat'], termTags: [] });
+    const terms = [y('Jitendex', '食べる', 2001), y('KanaDict', 'たべる', 2002)];
+    const r = await findTerms(chars('たべる'), 0, {
+      builtin: lookup,
+      yomitan: async (keys) => new Map(keys.filter((k) => k === 'たべる').map((k) => [k, terms])),
+      dictOrder: ['Jitendex', 'JMdict (built-in)', 'KanaDict'],
+    });
+    const kanji = r.find((x) => x.expression === '食べる')!, kana = r.find((x) => x.expression === 'たべる')!;
+    expect(kanji.definitions.map((d) => d.dict)).toEqual(['Jitendex', 'JMdict (built-in)']);
+    expect(kana.definitions.map((d) => d.dict)).toEqual(['KanaDict']);
+    expect(kana.entry).toBeUndefined();
+    expect(kana.senses).toEqual([]);
+    expect(kana.common).toBe(false);
+  });
+});
