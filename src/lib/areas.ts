@@ -73,26 +73,40 @@ export function mapAreaLines(lines: OcrLine[], a: Area, cw: number, ch: number, 
   });
 }
 
-export interface AreaScore { chars: number; mean: number; min: number; score: number }
+export interface AreaScore { chars: number; mean: number; min: number; score: number; /** Characters in the longest line. */ longest: number; /** Lines with text. */ lines: number }
 
 /** Summarizes confidence & coverage of lines inside a section box so rotations can be compared. */
 export function scoreAreaLines(lines: OcrLine[]): AreaScore {
-  let chars = 0, sum = 0, min = 1;
+  let chars = 0, sum = 0, min = 1, longest = 0, count = 0;
   for (const l of lines) {
+    let n = 0;
     for (const c of l.chars) {
       if (!c.c.trim()) continue;
-      chars++;
+      n++;
       sum += c.p;
       if (c.p < min) min = c.p;
     }
+    chars += n;
+    if (n) count++;
+    if (n > longest) longest = n;
   }
-  if (!chars) return { chars: 0, mean: 0, min: 0, score: 0 };
+  if (!chars) return { chars: 0, mean: 0, min: 0, score: 0, longest: 0, lines: 0 };
   const mean = sum / chars;
-  return { chars, mean, min, score: mean * (1 + 0.15 * Math.min(chars, 6)) };
+  // (What counts is the longest line: the same characters as separate one-character lines are worth less.)
+  return { chars, mean, min, longest, lines: count, score: mean * (1 + 0.15 * Math.min(longest, 6)) };
 }
+
+/** Read as scattered characters, not as text: several lines, none longer than a character. */
+export const areaReadingFragmented = (s: AreaScore) => s.lines >= 2 && s.longest <= 1;
 
 /** Strong enough that testing other 90°/180°/270° rotations of an area box is unnecessary. */
 export const areaReadingStrong = (s: AreaScore) =>
-  (s.chars >= 2 && s.mean >= 0.92 && s.min >= 0.85) || (s.chars === 1 && s.mean >= 0.95);
+  !areaReadingFragmented(s) && ((s.chars >= 2 && s.mean >= 0.92 && s.min >= 0.85) || (s.chars === 1 && s.mean >= 0.95));
 
-
+/** How much of the box's long side the lines found in it span (0–1). */
+export function areaSpan(lines: OcrLine[], a: Area): number {
+  const long = a.w >= a.h, ax = long ? Math.cos(a.angle) : -Math.sin(a.angle), ay = long ? Math.sin(a.angle) : Math.cos(a.angle);
+  let lo = Infinity, hi = -Infinity;
+  for (const l of lines) for (const p of l.quad) { const t = (p.x - a.cx) * ax + (p.y - a.cy) * ay; if (t < lo) lo = t; if (t > hi) hi = t; }
+  return hi > lo ? Math.min(1, (hi - lo) / Math.max(1, long ? a.w : a.h)) : 0;
+}

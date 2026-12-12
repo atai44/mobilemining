@@ -5,7 +5,7 @@ import type { OcrLine, Orientation, Point } from './lib/ocr/types';
 import { processFurigana } from './lib/ocr/ruby';
 import { arrange, type LaidOutLine } from './lib/ocr/layout';
 import { OcrSession, pointInQuad } from './lib/ocr/session';
-import { areaCorners, areaOverlap, areaReadingStrong, areasIntersect, inArea, mapAreaLines, quadCentre, scoreAreaLines, type Area } from './lib/areas';
+import { areaCorners, areaOverlap, areaReadingFragmented, areaReadingStrong, areaSpan, areasIntersect, inArea, mapAreaLines, quadCentre, scoreAreaLines, type Area } from './lib/areas';
 export { areaCorners, areasIntersect, inArea, type Area };
 import { lookupPrefix } from './lib/db';
 import { openPdf, pageText, renderPage } from './lib/pdf';
@@ -1139,24 +1139,32 @@ export function readArea(id: string): Promise<void> {
         if (a.w < 4 || a.h < 4) return;
         await ensureOcrEngine();
         const opts = settings.value.ocr;
-        const readAt = async (q: number) => {
+        // A box is read enlarged, which finds small text the page's reading missed. Large, widely
+        // spaced characters (a title) then come apart into one-character lines: `coarse` reads the
+        // box at the size the page itself is read at, where they hold together.
+        const pageScale = Math.min(opts.detMaxSide / Math.max(s.canvas!.width, s.canvas!.height), 2);
+        const readAt = async (q: number, coarse = false) => {
           const { canvas, cw, ch, theta } = cropAreaCanvas(s.canvas!, a, pad, q);
-          const res = await recognize(canvas, null, opts);
+          const res = await recognize(canvas, null, coarse ? { ...opts, detMaxSide: Math.max(96, Math.round(pageScale * Math.max(cw, ch))) } : opts);
           const mapped = mapAreaLines(res.lines, a, cw, ch, theta, q % 2 === 1);
           return mapped.flatMap((l, i) => trimLine({ ...l, key: `t${i}` }, (c) => inArea(a, c)));
         };
         let best = await readAt(0);
         let bestScore = scoreAreaLines(best);
-        if (opts.engine === 'local' && !areaReadingStrong(bestScore)) {
-          for (const q of [2, 1, 3]) {
+        // Scattered characters, or text in under half of the box: what is in it was probably not
+        // taken in whole.
+        const partial = areaReadingFragmented(bestScore) || (best.length > 0 && areaSpan(best, a) < 0.5);
+        if (opts.engine === 'local' && (partial || !areaReadingStrong(bestScore))) {
+          const tries: [number, boolean][] = [...(partial ? [[0, true] as [number, boolean]] : []), [2, false], [1, false], [3, false]];
+          for (const [q, coarse] of tries) {
             if (areaDirty.has(id) || page !== pg || !pg.areas.some((x) => x.id === id)) break;
-            const cand = await readAt(q);
+            const cand = await readAt(q, coarse);
             const candScore = scoreAreaLines(cand);
             if (candScore.score > bestScore.score + 0.03) {
               best = cand;
               bestScore = candScore;
-              if (areaReadingStrong(bestScore)) break;
             }
+            if (areaReadingStrong(bestScore) && !(areaReadingFragmented(bestScore) || areaSpan(best, a) < 0.5)) break;
           }
         }
         const cur = pg.areas.find((x) => x.id === id);

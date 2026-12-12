@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { recognizeLine, type LineGeom, type Tensor } from '../../src/lib/ocr/pipeline';
-import { areaReadingStrong, mapAreaLines, scoreAreaLines, type Area } from '../../src/lib/areas';
+import { areaReadingFragmented, areaReadingStrong, areaSpan, mapAreaLines, scoreAreaLines, type Area } from '../../src/lib/areas';
 import type { OcrLine, RGBAImage } from '../../src/lib/ocr/types';
 
 function fakeTensor(dict: string[], seq: { ch: string; p: number }[]): Tensor {
@@ -103,5 +103,20 @@ describe('area rotation mapping & scoring', () => {
     expect(right.score).toBeGreaterThan(wrong.score + 0.03);
     expect(areaReadingStrong(scoreAreaLines([mkLine([{ c: '雁', p: 0.99 }])]))).toBe(true);
     expect(areaReadingStrong(scoreAreaLines([mkLine([{ c: '雁', p: 0.8 }])]))).toBe(false);
+  });
+
+  it('a title read as separate one-character lines loses to the same characters as one line', () => {
+    const apart = scoreAreaLines([mkLine([{ c: '敦', p: 1 }]), mkLine([{ c: '島', p: 1 }]), mkLine([{ c: '中', p: 1 }])]);
+    const whole = scoreAreaLines([mkLine([{ c: '中', p: 1 }, { c: '島', p: 0.99 }, { c: '敦', p: 1 }])]);
+    expect(areaReadingFragmented(apart)).toBe(true);
+    expect(areaReadingStrong(apart)).toBe(false);
+    expect(areaReadingFragmented(whole)).toBe(false);
+    expect(whole.score).toBeGreaterThan(apart.score + 0.03);
+  });
+
+  it('measures how much of the box the text spans', () => {
+    const box: Area = { id: 'u2', cx: 20, cy: 60, w: 30, h: 100, angle: 0 };
+    expect(areaSpan([mkLine([{ c: '敦', p: 1 }])], box)).toBeCloseTo(0.1, 5); // a 10-px-tall line in a 100-px-tall box
+    expect(areaSpan([], box)).toBe(0);
   });
 });
