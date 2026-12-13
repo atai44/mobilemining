@@ -523,6 +523,7 @@ progress { height: 6px; }
 
 /* Pattern search: the words that match, to tap */
 .pattern-results { border: 1px solid var(--border); background: var(--surface); margin: 0 0 10px; padding: 8px 10px; max-height: 55vh; overflow-y: auto; }
+.pattern-results.related { max-height: 150px; }
 .pattern-results p { margin: 0 0 6px; }
 .pattern-words { display: flex; flex-wrap: wrap; gap: 6px; }
 .pattern-word { min-height: 40px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 2px; background: var(--surface-2); font: inherit; font-size: 1.1rem; color: inherit; cursor: pointer; }
