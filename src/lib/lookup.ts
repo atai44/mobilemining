@@ -221,7 +221,10 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
       }
       const r = buildResult(e, c.term, source, c.length, c.reasons);
       if (!r) continue;
-      const key = r.expression + '\u0000' + r.reading;
+      // Matched by its kana, an entry that has kanji is kept apart from its homophones
+      // (こうこうせい: 高校生, 向光性): each is shown under its own kanji below.
+      const apart = !hasKanji(r.expression) && e.k.length > 0 && !e.s.some((x) => x.m?.includes('uk'));
+      const key = r.expression + '\u0000' + r.reading + (apart ? '\u0000' + e.id : '');
       // The group starts without definitions: they are added below, once per dictionary entry.
       const g = touch(key, () => ({ ...r, definitions: [], key, defIds: new Set() }), c, source, r.matchedKanji);
       const id = 'b' + e.id;

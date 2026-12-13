@@ -326,6 +326,16 @@ describe('kana lookups and kanji entries', () => {
     expect(r.map((x) => x.expression)).toEqual(['勉強']);
     expect(r[0].definitions.map((d) => d.dict).sort()).toEqual(['JMdict (built-in)', 'Jitendex']);
   });
+  it('shows each word that shares a reading under its own kanji (こうこうせい: 高校生, 向光性)', async () => {
+    const same = [
+      { id: 11, k: [{ t: '高校生', c: 1 }], r: [{ t: 'こうこうせい', c: 1 }], s: [{ p: ['n'], g: ['high school student'] }] },
+      { id: 12, k: [{ t: '向光性' }], r: [{ t: 'こうこうせい' }], s: [{ p: ['n'], g: ['positive phototropism'] }] },
+    ];
+    const look = async (keys: string[]) => new Map(keys.map((k) => [k, same.filter((e) => e.r.some((x) => x.t === k))] as const).filter(([, v]) => v.length)) as never;
+    const r = await findTerms(chars('こうこうせい'), 0, { builtin: look });
+    expect(r.map((x) => x.expression)).toEqual(['高校生', '向光性']);
+    expect(r[1].definitions).toHaveLength(1);
+  });
   it('shows a kana match as it is written, except for words usually written in kana', async () => {
     const alone = await findTerms(chars('べんきょう'), 0, { builtin });
     expect(alone.map((x) => x.expression)).toEqual(['勉強']);
