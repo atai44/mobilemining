@@ -262,7 +262,18 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
     if (!e || !e.k.length || hasKanji(g.expression) || e.s.some((x) => x.m?.includes('uk'))) continue;
     const reading = toHiragana(g.reading);
     const target = e.k.map((k) => [...groups.values()].find((h) => h !== g && h.expression === k.t && toHiragana(h.reading) === reading)).find(Boolean);
-    if (!target) continue;
+    if (!target) {
+      // No other dictionary has it under its kanji: the entry is still shown as it is written
+      // (せんこうだい → 線香代), with the first form this reading goes with.
+      const rele = e.r.find((r) => toHiragana(r.t) === reading);
+      const form = rele?.n ? undefined : e.k.find((k) => (!rele?.r || rele.r.includes(k.t)) && !k.i?.some((x) => x === 'sK' || x === 'iK' || x === 'oK' || x === 'rK'));
+      const key = form ? form.t + '\u0000' + g.reading : '';
+      if (!form || groups.has(key)) continue;
+      groups.delete(g.key);
+      Object.assign(g, { key, expression: form.t, alternates: e.k.map((k) => k.t).filter((t) => t !== form.t) });
+      groups.set(key, g);
+      continue;
+    }
     // The built-in definitions move over, each once; what other dictionaries say about the kana
     // form stays with the kana form.
     for (const d of g.definitions) {

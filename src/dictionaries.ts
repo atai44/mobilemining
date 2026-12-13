@@ -297,10 +297,18 @@ export async function relatedWords(typed: string, shown: string[], limit = 40): 
   // Words found by their reading are offered as they are written (腰が重い), the common ones first.
   const entries = read.filter((e) => e.r.some((r) => r.t.startsWith(typed)))
     .sort((a, b) => Number(!!b.r[0]?.c || !!b.k[0]?.c) - Number(!!a.r[0]?.c || !!a.k[0]?.c) || a.r[0].t.length - b.r[0].t.length);
-  const spelled = new Set(entries.filter((e) => e.k.length).flatMap((e) => e.r.map((r) => r.t)));
+  const spelled = new Set(entries.filter((e) => e.k.length && !e.s.some((x) => x.m?.includes('uk'))).flatMap((e) => e.r.map((r) => r.t)));
   const skip = new Set([typed, ...shown]);
-  const words = [...entries.map((e) => e.k[0]?.t ?? e.r[0].t), ...starts.matches.filter((w) => !spelled.has(w)), ...contains.matches.filter((w) => !spelled.has(w))];
-  return [...new Set([...words.filter((w) => !skip.has(w)).slice(0, limit), ...near.matches.filter((w) => !skip.has(w))])];
+  const words = [...entries.map((e) => (e.s.some((x) => x.m?.includes('uk')) ? undefined : e.k[0]?.t) ?? e.r.find((r) => r.t.startsWith(typed))!.t), ...starts.matches.filter((w) => !spelled.has(w)), ...contains.matches.filter((w) => !spelled.has(w))];
+  const list = [...new Set([...words.filter((w) => !skip.has(w)).slice(0, limit), ...near.matches.filter((w) => !skip.has(w))])];
+  // A word listed in kana is offered as it is written, when it has kanji.
+  const KANA = /^[\u3041-\u3096\u30a1-\u30faー]+$/;
+  const written = await Promise.all(list.map(async (w) => {
+    if (!KANA.test(w)) return w;
+    const t = Array.from(w);
+    return (await lookupAt(t, 0).catch(() => [])).find((r) => r.length === t.length)?.expression ?? w;
+  }));
+  return [...new Set(written)].filter((w) => !skip.has(w));
 }
 
 const VOICING = ['かが', 'きぎ', 'くぐ', 'けげ', 'こご', 'さざ', 'しじ', 'すず', 'せぜ', 'そぞ', 'ただ', 'ちぢ', 'つづっ', 'てで', 'とど', 'はばぱ', 'ひびぴ', 'ふぶぷ', 'へべぺ', 'ほぼぽ', 'やゃ', 'ゆゅ', 'よょ', 'あぁ', 'いぃ', 'うぅ', 'えぇ', 'おぉ'];

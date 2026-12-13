@@ -936,7 +936,7 @@ await shot('09-mined');
   const rel = await partial('図書');
   const relKana = await partial('としょか');
   const nearMiss = await partial('koshiga');
-  check(rel.includes('図書館') && rel[0].startsWith('図書') && relKana.includes('図書館') && nearMiss.includes('腰が引ける') && nearMiss[nearMiss.length - 1] === 'こじか', `a search lists the words containing what was typed, then near-misses (${rel.slice(0, 4).join(' ')} / としょか: ${relKana.slice(0, 3).join(' ')} / koshiga: ${nearMiss.slice(0, 3).join(' ')} … ${nearMiss.slice(-1)})`);
+  check(rel.includes('図書館') && rel[0].startsWith('図書') && relKana.includes('図書館') && nearMiss.includes('腰が引ける') && nearMiss[nearMiss.length - 1] === '小鹿', `a search lists the words containing what was typed, then near-misses (${rel.slice(0, 4).join(' ')} / としょか: ${relKana.slice(0, 3).join(' ')} / koshiga: ${nearMiss.slice(0, 3).join(' ')} … ${nearMiss.slice(-1)})`);
   await page.fill('[data-testid=search-input]', '<さんずい,9>');
   await page.waitForFunction(() => document.querySelector('[data-testid=pattern-results]')?.dataset.q === '<さんずい,9>', null, { timeout: 20_000 }).catch(() => {});
   await page.click('[data-testid=pattern-results] .pattern-word >> text=海');

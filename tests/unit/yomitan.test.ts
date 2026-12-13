@@ -326,9 +326,10 @@ describe('kana lookups and kanji entries', () => {
     expect(r.map((x) => x.expression)).toEqual(['勉強']);
     expect(r[0].definitions.map((d) => d.dict).sort()).toEqual(['JMdict (built-in)', 'Jitendex']);
   });
-  it('keeps the kana result when nothing lists the kanji form, and for words usually written in kana', async () => {
+  it('shows a kana match as it is written, except for words usually written in kana', async () => {
     const alone = await findTerms(chars('べんきょう'), 0, { builtin });
-    expect(alone.map((x) => x.expression)).toEqual(['べんきょう']);
+    expect(alone.map((x) => x.expression)).toEqual(['勉強']);
+    expect(alone[0].reading).toBe('べんきょう');
     const uk = await findTerms(chars('すごい'), 0, { builtin, yomitan: yl });
     expect(uk.map((x) => x.expression)).toContain('すごい');
   });
