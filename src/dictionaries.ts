@@ -2,7 +2,7 @@
 // lookup function the reader uses.
 import { signal } from '@preact/signals';
 import { isNative } from './lib/native';
-import { listScans, listNotes, deleteScan, deleteNote, entriesById, getMeta, installCedict, installDictionaries, lookupKeys, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, prefixesAlive, setMeta, zhEntriesById, type InstallProgress } from './lib/db';
+import { listScans, listNotes, deleteScan, deleteNote, entriesById, getMeta, installCedict, installDictionaries, lookupKeys, lookupPrefix, CEDICT_V, lookupZh, lookupZhPinyin, openDb, removeBuiltin, prefixesAlive, setMeta, zhEntriesById, type Entry, type InstallProgress } from './lib/db';
 import { deleteDictionary, dictionaryHeadwords, importYomitanDictionary } from './lib/yomitan/importer';
 import { BUILTIN_DICT, entryResults, findAround, findTerms, type TermResult } from './lib/lookup';
 import { BUILTIN_CEDICT, BUILTIN_JMDICT, BUILTIN_KANJIDIC, addProfile, deleteProfile, dictionariesElsewhere, switchProfile, syncDictionaryList, type Language } from './lib/settings';
@@ -275,6 +275,50 @@ export async function resetHeadwords(): Promise<void> {
 export async function patternSearch(query: string, limit = 200): Promise<{ matches: string[]; more: boolean }> {
   const data = await loadPatternData();
   return searchHeadwords(compilePattern(query, data.parts), data.headwords, limit);
+}
+
+/**
+ * Words to offer for what was typed: the ones that start with it, then the ones that contain it,
+ * commonest first (腰が → 腰が重い, 腰が引ける…; こしが finds them by reading), and last what may
+ * have been meant instead: the same kana voiced differently (こしが → こじか).
+ */
+export async function relatedWords(typed: string, shown: string[], limit = 40): Promise<string[]> {
+  if (settings.value.language === 'zh') return [];
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\<>\/]/g, '\\$&');
+  const none = { matches: [] as string[] };
+  const kanaOnly = /^[\u3041-\u3096\u30a1-\u30faー]+$/.test(typed);
+  const variants = kanaOnly ? voicingVariants(typed) : [];
+  const [starts, read, contains, near] = await Promise.all([
+    patternSearch(`${esc(typed)}*`, limit).catch(() => none),
+    kanaOnly && enabledDictionaries().has(BUILTIN_JMDICT) ? lookupPrefix(typed, 200).catch(() => [] as Entry[]) : [],
+    patternSearch(`*${esc(typed)}*`, limit).catch(() => none),
+    variants.length ? patternSearch(`/^(?:${variants.map(esc).join('|')})$/`, 12).catch(() => none) : none,
+  ]);
+  // Words found by their reading are offered as they are written (腰が重い), the common ones first.
+  const entries = read.filter((e) => e.r.some((r) => r.t.startsWith(typed)))
+    .sort((a, b) => Number(!!b.r[0]?.c || !!b.k[0]?.c) - Number(!!a.r[0]?.c || !!a.k[0]?.c) || a.r[0].t.length - b.r[0].t.length);
+  const spelled = new Set(entries.filter((e) => e.k.length).flatMap((e) => e.r.map((r) => r.t)));
+  const skip = new Set([typed, ...shown]);
+  const words = [...entries.map((e) => e.k[0]?.t ?? e.r[0].t), ...starts.matches.filter((w) => !spelled.has(w)), ...contains.matches.filter((w) => !spelled.has(w))];
+  return [...new Set([...words.filter((w) => !skip.has(w)).slice(0, limit), ...near.matches.filter((w) => !skip.has(w))])];
+}
+
+const VOICING = ['かが', 'きぎ', 'くぐ', 'けげ', 'こご', 'さざ', 'しじ', 'すず', 'せぜ', 'そぞ', 'ただ', 'ちぢ', 'つづっ', 'てで', 'とど', 'はばぱ', 'ひびぴ', 'ふぶぷ', 'へべぺ', 'ほぼぽ', 'やゃ', 'ゆゅ', 'よょ', 'あぁ', 'いぃ', 'うぅ', 'えぇ', 'おぉ'];
+const FAMILY = new Map<string, string[]>();
+for (const f of VOICING) for (const c of f) FAMILY.set(c, Array.from(f));
+/** The other ways a kana string can be voiced (が for か, っ for つ…), at most `limit` of them. */
+export function voicingVariants(kana: string, limit = 64): string[] {
+  const hira = Array.from(kana).map((c) => (c >= '\u30a1' && c <= '\u30f6' ? String.fromCharCode(c.charCodeAt(0) - 0x60) : c));
+  let out = [''];
+  for (const c of hira) {
+    const next: string[] = [];
+    for (const head of out) for (const alt of FAMILY.get(c) ?? [c]) if (next.length < limit * 4) next.push(head + alt);
+    out = next;
+  }
+  const same = hira.join('');
+  // The fewest changes first.
+  const changes = (v: string) => Array.from(v).filter((c, i) => c !== hira[i]).length;
+  return out.filter((v) => v !== same).sort((a, b) => changes(a) - changes(b)).slice(0, limit);
 }
 
 // --- Searching in English ----------------------------------------------------------------------

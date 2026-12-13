@@ -926,11 +926,17 @@ await shot('09-mined');
   const named = await pat('<さんずい,9>');
   check(wild.includes('図書館') && wild.every((w) => w.includes('図書')), `a wildcard pattern lists matching words (${wild.length}: ${wild.slice(0, 4).join(' ')}; ${firstMs} ms with loading)`);
   check(parts.length > 5 && parts.every((w) => [...w].length === 2) && named.includes('海') && named.includes('洋'), `kanji can be described by parts and strokes (${parts.slice(0, 5).join(' ')} / ${named.slice(0, 6).join(' ')})`);
-  // A word typed in part lists the words that contain it, the ones starting with it first.
-  await page.fill('[data-testid=search-input]', '図書');
-  await page.waitForSelector('[data-testid=related-words] .pattern-word', { timeout: 20_000 }).catch(() => {});
-  const rel = await page.$$eval('[data-testid=related-words] .pattern-word', (e) => e.map((x) => x.textContent));
-  check(rel.includes('図書館') && rel.every((w) => w.includes('図書')) && rel[0].startsWith('図書'), `a search lists the words containing what was typed (${rel.slice(0, 5).join(' ')})`);
+  // A word typed in part lists the words that start with it or contain it, then near-misses
+  const partial = async (q) => {
+    await page.fill('[data-testid=search-input]', q);
+    await page.waitForFunction((q) => document.querySelector('[data-testid=related-words]') && document.querySelector('[data-testid=search-input]').value === q, q, { timeout: 20_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    return page.$$eval('[data-testid=related-words] .pattern-word', (e) => e.map((x) => x.textContent));
+  };
+  const rel = await partial('図書');
+  const relKana = await partial('としょか');
+  const nearMiss = await partial('koshiga');
+  check(rel.includes('図書館') && rel[0].startsWith('図書') && relKana.includes('図書館') && nearMiss.includes('腰が引ける') && nearMiss[nearMiss.length - 1] === 'こじか', `a search lists the words containing what was typed, then near-misses (${rel.slice(0, 4).join(' ')} / としょか: ${relKana.slice(0, 3).join(' ')} / koshiga: ${nearMiss.slice(0, 3).join(' ')} … ${nearMiss.slice(-1)})`);
   await page.fill('[data-testid=search-input]', '<さんずい,9>');
   await page.waitForFunction(() => document.querySelector('[data-testid=pattern-results]')?.dataset.q === '<さんずい,9>', null, { timeout: 20_000 }).catch(() => {});
   await page.click('[data-testid=pattern-results] .pattern-word >> text=海');

@@ -3,7 +3,7 @@ import { dictProgress, dicts, ocrState, refreshDicts, settings, showToast, view,
 import { installStarterDictionaries } from '../dictionaries';
 import { addAlbumPage, ensureOcrEngine, importScanFile, openAlbum, startAlbum, isScanFile, openImage, openPdfFile, openSavedScan, openText, openTextDoc, SCAN_EXT, textDoc } from '../scanActions';
 import { isTextFile, readTextFile, TEXT_EXTENSIONS } from '../lib/textFormats';
-import { englishSearch, lookupAt, patternSearch, pinyinSearch } from '../dictionaries';
+import { englishSearch, lookupAt, patternSearch, pinyinSearch, relatedWords } from '../dictionaries';
 import { CEDICT_V } from '../lib/db';
 import { BUILTIN_CEDICT, BUILTIN_JMDICT } from '../lib/settings';
 import { isPattern } from '../lib/pattern';
@@ -110,7 +110,7 @@ export function CaptureView() {
   // stays one tap away.
   const [listed, setListed] = useState<{ query: string; matches: string[]; more: boolean; error?: string } | null>(null);
   const [fromPattern, setFromPattern] = useState('');
-  // Other words that contain what was typed (腰が引 → 腰が引ける), the ones starting with it first.
+  // Other words to pick: the ones containing what was typed (腰が引 → 腰が引ける), then near-misses.
   const [related, setRelated] = useState<{ query: string; words: string[]; whole: boolean } | null>(null);
 
   // Search as you type: the dictionary answers under the box (after a short pause in typing).
@@ -129,16 +129,12 @@ export function CaptureView() {
         if (stale) return;
         setListed(null);
         setFound({ query: q, doc: r.doc, results: r.results, english: r.english });
-        // The entry is shown first; the words containing what was typed follow when they are found.
-        const typed = r.english ? '' : r.doc.text.join('').trim();
+        // The entry for what was typed is shown at once; the words to pick from follow.
+        const kana = !asEnglish && !JA.test(q) ? romajiToHiragana(q) : null;
+        const typed = kana ?? (r.english ? '' : r.doc.text.join('').trim());
         if (!JA.test(typed) || typed.length > 12) { setRelated(null); return; }
-        const esc = typed.replace(/[.*+?^${}()|[\]\\<>\/]/g, '\\$&');
-        const none = { matches: [] as string[] };
-        const [starts, contains] = await Promise.all([patternSearch(`${esc}*`, 40).catch(() => none), patternSearch(`*${esc}*`, 80).catch(() => none)]);
-        if (stale) return;
-        const skip = new Set([typed, ...r.results.map((x) => x.expression)]);
-        const words = [...new Set([...starts.matches, ...contains.matches])].filter((w) => !skip.has(w)).slice(0, 40);
-        setRelated(words.length ? { query: q, words, whole: r.whole } : null);
+        const words = await relatedWords(typed, r.whole ? r.results.map((x) => x.expression) : []).catch(() => []);
+        if (!stale) setRelated(words.length ? { query: q, words, whole: r.whole } : null);
       } catch (e) {
         if (!stale) showToast(String((e as Error).message ?? e), 'error');
       }
@@ -162,7 +158,7 @@ export function CaptureView() {
   };
 
   // Listed above the entry when the entry covers only part of what was typed, below it otherwise.
-  const relatedWords = found && related && related.query === found.query ? (
+  const relatedList = found && related && related.query === found.query ? (
     <div class="pattern-results related" data-testid="related-words">
       <div class="pattern-words" lang={textLang()}>
         {related.words.map((w) => <button key={w} class="pattern-word" onClick={() => { setFromPattern(found.query); setQuery(w); }}>{w}</button>)}
@@ -225,6 +221,7 @@ export function CaptureView() {
         <input
           ref={inputRef} type="search" lang={textLang()} enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
           placeholder="Search" aria-label="Search the dictionary" value={query}
+          onFocus={() => void patternSearch('*').catch(() => {})} // the word list is loaded before the first search needs it
           onInput={(e) => { setAsEnglish(false); setFromPattern(''); setQuery((e.target as HTMLInputElement).value); }}
           onPaste={(e) => {
             // Pasting a sentence into the empty box opens it for reading, like the clipboard button.
@@ -248,7 +245,7 @@ export function CaptureView() {
         <button class="button link" onClick={() => setAsEnglish(!asEnglish)} data-testid="english-toggle">{asEnglish ? `${settings.value.language === 'zh' ? 'Pinyin' : 'Japanese'} “${found.query}”` : `English “${found.query}”`}</button>
       )}
       {found && fromPattern && <button class="button link" onClick={() => { setQuery(fromPattern); setFromPattern(''); }} data-testid="pattern-back">← {fromPattern}</button>}
-      {relatedWords && !related!.whole && relatedWords}
+      {relatedList && !related!.whole && relatedList}
       {found && (
         <div class="search-results" data-testid="search-results">
           <Popup
@@ -257,7 +254,7 @@ export function CaptureView() {
           />
         </div>
       )}
-      {relatedWords && related!.whole && relatedWords}
+      {relatedList && related!.whole && relatedList}
       {mine && found && <MineSheet req={{ result: mine, index: 0 }} doc={found.doc} onClose={() => setMine(null)} />}
 
       <div class="capture-buttons">
