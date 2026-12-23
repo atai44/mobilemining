@@ -3,7 +3,7 @@
 // Yomitan dictionaries. Results are grouped by (expression, reading) like Yomitan's
 // "grouped" result mode, with definitions ordered by dictionary priority.
 import { deinflect, posToConds, type Cond } from './deinflect';
-import { hasKanji, isKana, normalizeText, toHiragana } from './kana';
+import { hasKanji, isKana, normalizeText, readingFits, toHiragana } from './kana';
 import type { Entry, Sense } from './db';
 import type { GlossaryItem, PitchInfo, YTerm, YTermMeta } from './yomitan/types';
 
@@ -269,7 +269,8 @@ export async function findTerms(text: string[], start: number, sources: KeyLooku
       // No other dictionary has it under its kanji: the entry is still shown as it is written
       // (せんこうだい → 線香代), with the first form this reading goes with.
       const rele = e.r.find((r) => toHiragana(r.t) === reading);
-      const form = rele?.n ? undefined : e.k.find((k) => (!rele?.r || rele.r.includes(k.t)) && !k.i?.some((x) => x === 'sK' || x === 'iK' || x === 'oK' || x === 'rK'));
+      const forms = rele?.n ? [] : e.k.filter((k) => (!rele?.r || rele.r.includes(k.t)) && !k.i?.some((x) => x === 'sK' || x === 'iK' || x === 'oK' || x === 'rK'));
+      const form = forms.find((k) => readingFits(k.t, g.reading)) ?? forms[0];
       const key = form ? form.t + '\u0000' + g.reading : '';
       if (!form || groups.has(key)) continue;
       groups.delete(g.key);
@@ -356,7 +357,10 @@ function buildResult(e: Entry, term: string, source: string, length: number, rea
   const usuallyKana = e.s.some((s) => s.m?.includes('uk'));
   if (kMatch) {
     expression = kMatch.t;
-    const r = e.r.find((r) => !r.n && (!r.r || r.r.includes(kMatch.t))) ?? e.r[0];
+    // Of the readings this form may have, one that its written kana agree with (いえ中 is
+    // いえじゅう, not the entry's first reading うちじゅう).
+    const allowed = e.r.filter((r) => !r.n && (!r.r || r.r.includes(kMatch.t)));
+    const r = allowed.find((r) => readingFits(kMatch.t, r.t)) ?? allowed[0] ?? e.r[0];
     reading = r.t;
   } else {
     reading = rMatch!.t;

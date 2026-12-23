@@ -95,40 +95,83 @@ export interface FuriSeg { t: string; r?: string }
 
 export function furiganaSegments(expression: string, reading: string): FuriSeg[] {
   if (!reading || expression === reading || !hasKanji(expression)) return [{ t: expression }];
-  // Group expression into alternating kanji / kana runs.
-  const groups: { t: string; kanji: boolean }[] = [];
+  // Group expression into alternating kanji / kana runs. ヶ and ヵ are read (か, が, こ), like kanji.
+  const groups: Run[] = [];
   for (const c of expression) {
-    const k = isKanji(c) || !isKana(c);
+    const k = isKanji(c) || !isKana(c) || c === 'ヶ' || c === 'ヵ';
     const last = groups[groups.length - 1];
-    if (last && last.kanji === k) last.t += c;
-    else groups.push({ t: c, kanji: k });
+    if (last && last.kanji === k) { last.t += c; last.n++; }
+    else groups.push({ t: c, kanji: k, n: 1 });
   }
-  const result = segment(groups, 0, toHiragana(reading), reading);
+  // Marks between words (あ・うんの呼吸) are written but not read.
+  for (const g of groups) if (g.kanji && /^[・･\s=＝、,]+$/.test(g.t)) g.silent = true;
+  const result = segment(groups, Array.from(reading));
   return result ?? [{ t: expression, r: reading }];
 }
 
-function segment(groups: { t: string; kanji: boolean }[], gi: number, readingH: string, reading: string): FuriSeg[] | null {
-  if (gi === groups.length) return readingH.length === 0 ? [] : null;
-  const g = groups[gi];
-  if (!g.kanji) {
-    const kanaH = toHiragana(g.t);
-    if (!readingH.startsWith(kanaH)) return null;
-    const rest = segment(groups, gi + 1, readingH.slice(kanaH.length), reading.slice(kanaH.length));
-    return rest ? [{ t: g.t }, ...rest] : null;
+const CANNOT_START = /^[ぁぃぅぇぉっゃゅょゎんァィゥェォッャュョヮンー]$/;
+const PARTICLE = /^[のにとはをがも]$/;
+interface Run { t: string; kanji: boolean; n: number; silent?: boolean }
+
+/** Kana as they are compared: hiragana, with the spellings that sound the same taken as one. */
+const sound = (c: string) => { const h = toHiragana(c); return h === 'ぢ' ? 'じ' : h === 'づ' ? 'ず' : h; };
+
+/** How many reading characters the kana run `t` covers from `pos`, or -1 when it isn't read there. */
+function kanaAt(t: string, reading: string[], pos: number): number {
+  let p = pos;
+  for (const c of t) {
+    const r = reading[p];
+    if (r === undefined) return -1;
+    // A long mark stands for whichever vowel the reading spells out (ラーメン / らあめん).
+    if (sound(c) !== sound(r) && c !== 'ー') return -1;
+    p++;
   }
-  // kanji run: try every split length (at least one kana per kanji run)
-  const maxLen = readingH.length - remainingMinKana(groups, gi + 1);
-  for (let len = 1; len <= maxLen; len++) {
-    const rest = segment(groups, gi + 1, readingH.slice(len), reading.slice(len));
-    if (rest) return [{ t: g.t, r: reading.slice(0, len) }, ...rest];
-  }
-  return null;
+  return p - pos;
 }
 
-function remainingMinKana(groups: { t: string; kanji: boolean }[], from: number): number {
-  let n = 0;
-  for (let i = from; i < groups.length; i++) n += groups[i].kanji ? 1 : groups[i].t.length;
-  return n;
+/**
+ * The split of the reading over the runs. Kana that are written out must be read where they
+ * stand, which often leaves one choice; when the same kana also occurs inside a neighbouring
+ * reading (立待ち月 たちまちづき: the ち of たち, or the written ち?), the split that spreads the
+ * reading most evenly over the kanji wins (立待 たちま, 月 づき; not 立待 た, 月 まちづき).
+ */
+function segment(groups: Run[], reading: string[]): FuriSeg[] | null {
+  const memo = new Map<number, { cost: number; segs: FuriSeg[] } | null>();
+  const best = (gi: number, pos: number): { cost: number; segs: FuriSeg[] } | null => {
+    if (gi === groups.length) return pos === reading.length ? { cost: 0, segs: [] } : null;
+    const key = gi * 1000 + pos;
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    const g = groups[gi];
+    let out: { cost: number; segs: FuriSeg[] } | null = null;
+    if (g.silent) {
+      const rest = best(gi + 1, pos);
+      out = rest && { cost: rest.cost, segs: [{ t: g.t }, ...rest.segs] };
+    } else if (!g.kanji) {
+      const n = kanaAt(g.t, reading, pos);
+      const rest = n < 0 ? null : best(gi + 1, pos + n);
+      out = rest && { cost: rest.cost, segs: [{ t: g.t }, ...rest.segs] };
+    } else {
+      // No reading starts with a small kana, ん or a long mark: those belong to what is before.
+      for (let len = CANNOT_START.test(reading[pos] ?? '') ? Infinity : 1; pos + len <= reading.length; len++) {
+        const rest = best(gi + 1, pos + len);
+        if (!rest) continue;
+        const cost = rest.cost + (len * len) / g.n;
+        // Equally even splits: kana written out are read as early as they can be (好き嫌い
+        // す・き・きら), except a particle, which follows a whole word (物の怪 もの・の・け).
+        if (!out || cost < out.cost || (cost === out.cost && PARTICLE.test(groups[gi + 1]?.t ?? ''))) out = { cost, segs: [{ t: g.t, r: reading.slice(pos, pos + len).join('') }, ...rest.segs] };
+      }
+    }
+    memo.set(key, out);
+    return out;
+  };
+  return best(0, 0)?.segs ?? null;
+}
+
+/** Can the reading be laid over the expression (its written kana read where they stand)? */
+export function readingFits(expression: string, reading: string): boolean {
+  const segs = furiganaSegments(expression, reading);
+  return segs.length > 1 || segs[0].t !== expression || !Array.from(expression).some(isKana);
 }
 
 /** Anki-style furigana: 食[た]べ 物[もの] */

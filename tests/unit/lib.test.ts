@@ -65,6 +65,16 @@ describe('kana / furigana', () => {
   });
   it('aligns furigana', () => {
     expect(furiganaSegments('食べ物', 'たべもの')).toEqual([{ t: '食', r: 'た' }, { t: 'べ' }, { t: '物', r: 'もの' }]);
+    // A written kana that also occurs inside a reading: the even split, not the first one found
+    expect(ankiFurigana('立待ち月', 'たちまちづき')).toBe('立待[たちま]ち 月[づき]');
+    expect(ankiFurigana('受付け中', 'うけつけちゅう')).toBe('受付[うけつ]け 中[ちゅう]');
+    expect(ankiFurigana('好き嫌い', 'すききらい')).toBe('好[す]き 嫌[きら]い');
+    expect(ankiFurigana('物の怪', 'もののけ')).toBe('物[もの]の 怪[け]');
+    expect(ankiFurigana('忌引き休暇', 'きびききゅうか')).toBe('忌引[きび]き 休暇[きゅうか]');
+    // Spellings that sound the same, marks that aren't read, ヶ
+    expect(ankiFurigana('道づれ', 'みちずれ')).toBe('道[みち]づれ');
+    expect(ankiFurigana('あ・うんの呼吸', 'あうんのこきゅう')).toBe('あ・うんの 呼吸[こきゅう]');
+    expect(ankiFurigana('関ヶ原', 'せきがはら')).toBe('関ヶ原[せきがはら]');
     expect(ankiFurigana('食べ物', 'たべもの')).toBe('食[た]べ 物[もの]');
     expect(ankiFurigana('お茶', 'おちゃ')).toBe('お 茶[ちゃ]');
     expect(ankiFurigana('ひらがな', 'ひらがな')).toBe('ひらがな');
