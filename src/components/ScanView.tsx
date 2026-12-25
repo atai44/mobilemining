@@ -169,7 +169,7 @@ export function ScanView() {
       // When that is at most one character, the tap may have been on the later part of a word
       // (図書|館, 食べ|て): the characters before it are tried too, and the longer word takes over.
       // Done after showing the first answer, so an ordinary tap never waits for it.
-      if ((forward[0]?.length ?? 0) > 1) return;
+      if ((forward[0]?.length ?? 0) > 1 && (forward[0].span ?? forward[0].length) === forward[0].length) return;
       const found = await lookupAround(cur.text, index, forward);
       if (tapSeq.current !== seq || found.index === index) return;
       setPopup({ pos: locate(cur, found.index), index: found.index, results: found.results, anchor, tapOffset: index - found.index });

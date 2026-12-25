@@ -96,9 +96,14 @@ function blockRows(lines: OcrLine[], idx: number[]) {
   for (const i of sorted) {
     const row = rows[rows.length - 1];
     const along = (k: number) => (v ? [lines[k].box.y, lines[k].box.y + lines[k].box.h] : [lines[k].box.x, lines[k].box.x + lines[k].box.w]);
-    if (row && row.some((j) => {
-      const a = across(j), b = across(i), la = along(j), lb = along(i);
-      return overlapRatio(a[0], a[1], b[0], b[1]) > 0.5 && overlapRatio(la[0], la[1], lb[0], lb[1]) < 0.3;
+    // A piece of the same row/column lies in line with one of its pieces and beside none of
+    // them. (On a tilted page a column leans over the text under its neighbour: without the
+    // second condition, columns chain into one "column" through the pieces below them and are
+    // then read in the wrong order.)
+    const beside = (j: number) => { const la = along(j), lb = along(i); return overlapRatio(la[0], la[1], lb[0], lb[1]) >= 0.3; };
+    if (row && !row.some(beside) && row.some((j) => {
+      const a = across(j), b = across(i);
+      return overlapRatio(a[0], a[1], b[0], b[1]) > 0.5;
     })) row.push(i);
     else rows.push([i]);
   }

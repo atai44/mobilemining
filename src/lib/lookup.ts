@@ -99,12 +99,16 @@ export async function findAround(
 ): Promise<{ index: number; results: TermResult[] }> {
   const forward = known ?? (await look(index));
   let best = { index, results: forward, length: forward[0]?.length ?? 0 };
-  if (best.length > 1) return best;
+  // A word found by running on into the next line (山 | 臣 → 山臣) is doubted: when the tapped
+  // character also ends a word of its own line that is as long (祿山), that word is the one
+  // meant. Lines of verse end where their words end.
+  const crosses = best.length > 1 && (forward[0].span ?? best.length) > best.length;
+  if (best.length > 1 && !crosses) return best;
   const starts: number[] = [];
   for (let i = index; starts.length < maxBack; ) {
     let j = i - 1;
     // Back over a single line break, as the forward scan goes over one.
-    if (j > 0 && text[j] === '\n' && crossSoftBreaks && text[j - 1] !== '\n' && text[j + 1] !== '\n') j--;
+    if (j > 0 && text[j] === '\n' && crossSoftBreaks && !crosses && text[j - 1] !== '\n' && text[j + 1] !== '\n') j--;
     if (j < 0 || text[j] === '\n' || STOP.has(text[j])) break;
     starts.push(j);
     i = j;
@@ -119,7 +123,8 @@ export async function findAround(
     const span = Math.max(1, spanAt.get(pos) ?? 1);
     if (pos + span > index) {
       const results = back[starts.indexOf(pos)];
-      if (results[0] && results[0].length > best.length) best = { index: pos, results, length: results[0].length };
+      const r = results[0];
+      if (r && (crosses ? r.length >= best.length && (r.span ?? r.length) === r.length : r.length > best.length)) best = { index: pos, results, length: r.length };
       break;
     }
     pos += span;

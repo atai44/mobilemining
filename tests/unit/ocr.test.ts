@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { recognizeLine, type LineGeom, type Tensor } from '../../src/lib/ocr/pipeline';
 import { areaReadingFragmented, areaReadingStrong, areaSpan, mapAreaLines, scoreAreaLines, type Area } from '../../src/lib/areas';
 import type { OcrLine, RGBAImage } from '../../src/lib/ocr/types';
+import { layoutLines } from '../../src/lib/ocr/layout';
 
 function fakeTensor(dict: string[], seq: { ch: string; p: number }[]): Tensor {
   const C = dict.length;
@@ -141,5 +142,22 @@ describe('area rotation mapping & scoring', () => {
     const box: Area = { id: 'u2', cx: 20, cy: 60, w: 30, h: 100, angle: 0 };
     expect(areaSpan([mkLine([{ c: '敦', p: 1 }])], box)).toBeCloseTo(0.1, 5); // a 10-px-tall line in a 100-px-tall box
     expect(areaSpan([], box)).toBe(0);
+  });
+});
+
+describe('reading order', () => {
+  // A column as its slanted quad's bounding box: wider than the text.
+  const col = (text: string, x: number, y: number, h: number): OcrLine => ({
+    text, chars: Array.from(text).map((c, i) => ({ c, p: 1, t: (i + 0.5) / text.length })) as never, vertical: true,
+    quad: [{ x: x + 90, y }, { x: x + 90, y: y + h }, { x: x + 30, y: y + h }, { x: x + 30, y }] as never,
+    box: { x, y, w: 90, h }, score: 1, width: 60, key: text,
+  });
+  it('reads the columns of a tilted page right to left when more text sits below them', () => {
+    // Columns lean, so each lower piece lies under two upper columns; the page tilts, so
+    // columns further left start a little higher.
+    const lines = [0, 1, 2, 3].flatMap((i) => [col('上' + i, 490 - 72 * i, 770 - 8 * i, 330), col('下' + i, 455 - 72 * i, 1190 - 8 * i, 200)]);
+    const order = layoutLines(lines).map((l) => l.text);
+    expect(order.filter((t) => t.startsWith('上'))).toEqual(['上0', '上1', '上2', '上3']);
+    expect(order.filter((t) => t.startsWith('下'))).toEqual(['下0', '下1', '下2', '下3']);
   });
 });

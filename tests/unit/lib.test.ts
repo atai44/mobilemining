@@ -176,6 +176,16 @@ describe('words split across lines, and taps on the later part of a word', () =>
     expect((await findTerms(chars('すご\nい'), 0, src))[0].expression).toBe('すごい'); // adjective
     expect((await findTerms(chars('テレ\nビを'), 0, src))[0].expression).toBe('テレビ'); // katakana
   });
+  it('takes the word of the line over one that runs into the next line (祿山 | 臣: not 山臣)', async () => {
+    const r = (expression: string, span?: number) => [{ expression, length: 2, span } as never];
+    const verse = chars('外祿山\n臣妾人');
+    const look = async (i: number) => (i === 2 ? r('山臣', 3) : i === 1 ? r('祿山') : []);
+    expect((await findAround(verse, 2, look, true)).results[0].expression).toBe('祿山');
+    // No word of its own line ends there: the one across the break stays
+    const prose = chars('外有山\n臣妾人');
+    const look2 = async (i: number) => (i === 2 ? r('山臣', 3) : []);
+    expect((await findAround(prose, 2, look2, true)).results[0].expression).toBe('山臣');
+  });
   it('finds the word when its later part is tapped, also on the next line', async () => {
     const a = await around('食べ\n物が好き', 3); // 物, after the break
     expect([a.index, a.results[0].expression]).toEqual([0, '食べ物']);
