@@ -64,9 +64,7 @@ export type WorkerRequest =
   | { type: 'detPost'; id: number; prob: Float32Array; pw: number; ph: number; width: number; height: number; opts: OcrOptions }
   /** Reads one line from a crop of the photo around it (geometry in the crop's pixels). */
   | { type: 'rec'; id: number; src: RGBAImage; geom: LineGeomMsg }
-  | { type: 'orient'; id: number; crops: RGBAImage[] }
-  /** One hand-drawn character. */
-  | { type: 'write'; id: number; src: RGBAImage };
+  | { type: 'orient'; id: number; crops: RGBAImage[] };
 
 export type WorkerResponse =
   | { type: 'progress'; file: string; loaded: number; total: number }
@@ -76,5 +74,4 @@ export type WorkerResponse =
   | { type: 'detected'; id: number; geoms: LineGeomMsg[] }
   | { type: 'prob'; id: number; data: Float32Array; width: number; height: number }
   | { type: 'recognized'; id: number; line: OcrLine | null }
-  | { type: 'oriented'; id: number; rotate: number; scores: number[] }
-  | { type: 'written'; id: number; chars: { c: string; p: number }[] };
+  | { type: 'oriented'; id: number; rotate: number; scores: number[] };

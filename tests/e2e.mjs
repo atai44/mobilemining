@@ -974,11 +974,43 @@ await shot('09-mined');
   }
   await page.waitForSelector('[data-testid=handwrite-cand]', { timeout: 30_000 }).catch(() => {});
   const cands = await page.$$eval('[data-testid=handwrite-cand]', (e) => e.map((x) => x.textContent));
+  const padBox = await page.$eval('[data-testid=handwrite]', (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vh: innerHeight }; });
+  check(padBox.top >= 0 && padBox.bottom <= padBox.vh + 1 && pad.w >= 200, `the handwriting pad is whole on the screen (${Math.round(pad.w)}px wide)`);
+  await page.click('[data-testid=handwrite-size]');
+  const bigW = await page.$eval('.handwrite-pad', (e) => e.getBoundingClientRect().width);
+  check(bigW > pad.w * 1.3, `the pad can be made larger (${Math.round(pad.w)} to ${Math.round(bigW)}px)`);
+  await page.click('[data-testid=handwrite-size]');
   if (cands[0] === '木') await page.click('[data-testid=handwrite-cand] >> nth=0');
   await page.waitForFunction(() => document.querySelector('[data-testid=ocr-status]')?.textContent.includes('selected'), null, { timeout: 10_000 }).catch(() => {});
   await toText();
   const text = await readerText();
   check(cands[0] === '木' && text.includes('吾輩は木である'), `handwritten character recognized and put in the text (${cands.slice(0, 4).join(' ')}; ${text.split('\n')[0]})`);
+}
+
+// 16b. Handwriting from the search box: kana and kanji, written into the box
+{
+  await page.goto(base);
+  await page.waitForSelector('[data-testid=search-handwrite]');
+  await page.click('[data-testid=search-handwrite]');
+  const draw = async (strokes) => {
+    const pad = await page.$eval('.handwrite-pad', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+    for (const st of strokes) {
+      await page.mouse.move(pad.x + st[0][0] * pad.w, pad.y + st[0][1] * pad.h);
+      await page.mouse.down();
+      for (const pt of st.slice(1)) await page.mouse.move(pad.x + pt[0] * pad.w, pad.y + pt[1] * pad.h, { steps: 6 });
+      await page.mouse.up();
+    }
+    await page.waitForSelector('[data-testid=handwrite-cand]', { timeout: 30_000 }).catch(() => {});
+    return page.$$eval('[data-testid=handwrite-cand]', (e) => e.map((x) => x.textContent));
+  };
+  const pick = async (c) => page.evaluate((c) => [...document.querySelectorAll('[data-testid=handwrite-cand]')].find((b) => b.textContent === c)?.click(), c);
+  const ki = await draw([[[0.2, 0.3], [0.8, 0.3]], [[0.2, 0.6], [0.8, 0.6]], [[0.5, 0.1], [0.5, 0.9]]]); // キ
+  await pick('キ');
+  const no = await draw([[[0.7, 0.15], [0.55, 0.5], [0.25, 0.85]]]); // ノ
+  await pick('ノ');
+  const value = await page.$eval('.search-row input', (e) => e.value);
+  check(ki.slice(0, 3).includes('キ') && no.slice(0, 4).includes('ノ') && value === 'キノ', `kana written by hand go into the search box (${ki.slice(0, 4).join(' ')} / ${no.slice(0, 4).join(' ')}; ${value})`);
+  await page.click('[data-testid=handwrite-close]');
 }
 
 // 17. Correcting a kana: its small / voiced forms are always offered; any character can be typed in

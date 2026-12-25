@@ -371,10 +371,15 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 @keyframes spin { to { transform: rotate(360deg); } }
 button.banner { display: block; width: 100%; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 input.color { width: 56px; height: 34px; padding: 2px; }
-.handwrite { display: flex; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border); align-items: flex-start; }
-.handwrite-pad { width: 180px; height: 180px; flex: none; background: #fff; border: 1px solid var(--border); touch-action: none; cursor: crosshair; }
-.handwrite-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.handwrite-cands { display: flex; flex-wrap: wrap; gap: 4px; min-height: 76px; align-content: flex-start; }
+/* Handwriting: a sheet over the bottom of the screen, above whatever opened it */
+.handwrite { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.25); }
+.handwrite-pad { width: min(220px, 100%); aspect-ratio: 1; height: auto; flex: none; background: #fff; border: 1px solid var(--border); touch-action: none; cursor: crosshair; }
+.handwrite.big .handwrite-pad { width: min(100%, 62vh, 560px); }
+.handwrite-cands { align-self: stretch; display: flex; gap: 6px; min-height: 40px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.handwrite-cands::-webkit-scrollbar { display: none; }
+.handwrite-cands .alt { min-width: 40px; min-height: 40px; font-size: 1.3rem; }
+.handwrite-buttons { display: flex; gap: 8px; }
+.handwrite-buttons .button { display: inline-flex; align-items: center; min-height: 36px; }
 .alt-scroll { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .alt-scroll::-webkit-scrollbar { display: none; }
 .alt { flex: none; }
@@ -485,7 +490,7 @@ progress { height: 6px; }
 /* Start screen: search first, then the two ways to bring a page in */
 .search-row { display: flex; gap: 6px; margin: 0 0 10px; }
 .search-row input { font-family: inherit; flex: 1; min-width: 0; height: 46px; font-size: 1.1rem; padding: 6px 10px; border: 1px solid var(--border); background: var(--surface); }
-.icon-button.paste { width: 46px; height: 46px; color: var(--accent); filter: none; }
+.icon-button.paste, .icon-button.draw { width: 46px; height: 46px; color: var(--accent); filter: none; }
 .search-results { border: 1px solid var(--border); background: var(--surface); margin: 0 0 10px; max-height: 55vh; overflow-y: auto; }
 .search-results .popup.docked { overflow: visible; }
 .capture-buttons { grid-template-columns: 1fr 1fr; }

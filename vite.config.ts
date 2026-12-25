@@ -14,7 +14,7 @@ function serviceWorker(): Plugin {
       const assets = Object.keys(bundle).filter((f) => !f.endsWith('.map') && !f.endsWith('.wasm') && !/(^|\/)pdf/.test(f));
       const wasm = Object.keys(bundle).filter((f) => f.endsWith('.wasm')).map((f) => '/' + f);
       const version = Date.now().toString(36);
-      const shell = ['./', ...assets.map((a) => './' + a), './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
+      const shell = ['./', ...assets.map((a) => './' + a), './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './handwriting/strokes.csv'];
       const source = `// generated
 const VERSION = ${JSON.stringify(version)};
 const SHELL = 'shell-' + VERSION;

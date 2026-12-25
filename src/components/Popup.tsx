@@ -216,7 +216,7 @@ export function Popup({ docked, index, results: initialResults, anchor, onClose,
           <button class="button primary" type="submit" disabled={!typed.trim()}>OK</button>
         </form>
       )}
-      {!nested && writing && s.canvas && <HandwritePad onPick={(c) => { setWriting(false); replaceChar(c); }} onClose={() => setWriting(false)} />}
+      {!nested && writing && <HandwritePad onPick={(c) => { setWriting(false); replaceChar(c); }} onClose={() => setWriting(false)} />}
       {kanji ? (
         <KanjiCard c={kanji} onBack={() => setKanji(null)} />
       ) : results.length === 0 ? (

@@ -398,3 +398,33 @@ describe('a kana match folded into its kanji entry', () => {
     expect(kana.common).toBe(false);
   });
 });
+
+describe('handwriting', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { Recog, candidates } = await import('../../src/lib/handwriting');
+  const csv = new TextDecoder().decode(readFileSync(new URL('../../public/handwriting/strokes.csv', import.meta.url)));
+  const rec = Recog(csv);
+  const A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+  const rows = new Map(csv.trim().split('\n').slice(1).map((l) => { const i = l.indexOf(','); return [l.slice(0, i), l.slice(i + 1)] as const; }));
+  /** The template's strokes on a 300px pad, pushed about a little, optionally out of order. */
+  const drawn = (ch: string, shuffle = false) => {
+    const s = rows.get(ch)!, st: [number, number][][] = [];
+    for (let i = 0; i < s.length; i += 10) st.push([0, 2, 4, 6, 8].map((k): [number, number] => [40 + A.indexOf(s[i + k]) / 63 * 220 + ((i + k) % 7) - 3, 40 + A.indexOf(s[i + k + 1]) / 63 * 220 + ((i * 3 + k) % 5) - 2]));
+    return shuffle ? st.reverse() : st;
+  };
+  it('has kana, old kana and kanji, each once', () => {
+    for (const c of 'あんアンがパヴゐゑヰヱゝヽ々猫鬱龍们學') expect(rec.has(c), c).toBe(true);
+    expect(new Set(rows.keys()).size).toBe(csv.trim().split('\n').length - 1);
+  });
+  it('reads kana and kanji', () => {
+    for (const c of 'あきすねをアシツンゐヱ猫語鬱') expect(rec.match(drawn(c), 3).map((m) => m.k), c).toContain(c);
+    for (const c of 'あ猫語') expect(rec.match(drawn(c), 1)[0].k).toBe(c);
+  });
+  it('does not mind the stroke order', () => {
+    expect(rec.match(drawn('語', true), 1)[0].k).toBe('語');
+  });
+  it('offers the small kana beside the full-size one', () => {
+    const c = candidates(rec, drawn('つ'));
+    expect(c.indexOf('っ')).toBe(c.indexOf('つ') + 1);
+  });
+});

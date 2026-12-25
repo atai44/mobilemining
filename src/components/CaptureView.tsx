@@ -10,6 +10,8 @@ import { isPattern } from '../lib/pattern';
 import type { TermResult } from '../lib/lookup';
 import { romajiToHiragana } from '../lib/kana';
 import { Popup } from './Popup';
+import { HandwritePad } from './HandwritePad';
+import { PencilIcon } from './icons';
 import { SavedStrip } from './SavedScans';
 import { MineSheet } from './MineSheet';
 import { isAndroid } from '../lib/anki';
@@ -110,6 +112,7 @@ export function CaptureView() {
   // stays one tap away.
   const [listed, setListed] = useState<{ query: string; matches: string[]; more: boolean; error?: string } | null>(null);
   const [fromPattern, setFromPattern] = useState('');
+  const [writing, setWriting] = useState(false);
   // Other words to pick: the ones containing what was typed (腰が引 → 腰が引ける), then near-misses.
   const [related, setRelated] = useState<{ query: string; words: string[]; whole: boolean } | null>(null);
 
@@ -230,6 +233,7 @@ export function CaptureView() {
           }}
           data-testid="search-input"
         />
+        <button type="button" class={`icon-button draw${writing ? ' active' : ''}`} onClick={() => setWriting(!writing)} title="Write by hand" aria-label="Write a character by hand" data-testid="search-handwrite"><PencilIcon /></button>
         <button type="button" class="icon-button paste" onClick={pasteClipboard} title="Paste" aria-label="Paste from the clipboard" data-testid="text-button"><ClipboardIcon /></button>
       </form>
 
@@ -255,6 +259,7 @@ export function CaptureView() {
         </div>
       )}
       {relatedList && related!.whole && relatedList}
+      {writing && <HandwritePad keepOpen onPick={(c) => { setAsEnglish(false); setFromPattern(''); setQuery((q) => q + c); }} onClose={() => setWriting(false)} />}
       {mine && found && <MineSheet req={{ result: mine, index: 0 }} doc={found.doc} onClose={() => setMine(null)} />}
 
       <div class="capture-buttons">

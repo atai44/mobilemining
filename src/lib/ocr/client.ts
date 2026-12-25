@@ -245,12 +245,6 @@ class LocalEngine {
     const m = await this.request<Extract<WorkerResponse, { type: 'oriented' }>>({ type: 'orient', id: this.nextId++, crops }, crops.map((c) => c.data.buffer));
     return { rotate: m.rotate, scores: m.scores };
   }
-
-  /** Candidates for one hand-drawn character (dark strokes on white). */
-  async handwriting(src: RGBAImage): Promise<{ c: string; p: number }[]> {
-    const m = await this.request<Extract<WorkerResponse, { type: 'written' }>>({ type: 'write', id: this.nextId++, src }, [src.data.buffer]);
-    return m.chars;
-  }
 }
 
 export const localEngine = new LocalEngine();
