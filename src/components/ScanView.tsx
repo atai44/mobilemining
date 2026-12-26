@@ -1089,6 +1089,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
   };
 
   const empty = !s.text.length;
+  const flip = d.vertical && !lookupPanel.value;
   return (
     <section class="text-panel">
       <div class="toolbar tools">
@@ -1101,6 +1102,8 @@ function TextPanel({ highlight, onTap, onShowImage }: {
           <span data-testid="pager"><Tool icon={<span class="page-no">{s.doc.page}/{s.doc.pages}</span>} label="Page" active={pageBar} onClick={() => setPageBar(!pageBar)} title="Go to a page / find text" testid="goto-page" /></span>
         )}
         <Tool icon={<NewWordsIcon />} label="New words" active={!!reviewFilter.value} onClick={() => void toggleNewWords()} onHold={() => void toggleNewWords(true)} title="Mark the words that aren't in Anki (range in Settings). Hold to read Anki again." testid="anki-check" />
+        {/* (In the toolbar, not over the page as on a photo: there it would cover the first words.) */}
+        {!lookupPanel.value && <Tool icon={<EyeIcon slash />} label="Hide" onClick={() => { setEditing(false); immersive.value = true; showToast('Double-tap the page to bring the menus back', 'info'); }} title="Hide everything but the text" testid="text-eye" />}
       </div>
       {pageBar && s.doc && <PageBar doc={s.doc} onClose={() => setPageBar(false)} />}
       {editing ? (
@@ -1130,10 +1133,11 @@ function TextPanel({ highlight, onTap, onShowImage }: {
             </p>
           ))}
           {s.doc && s.doc.pages > 1 && !s.canvas && (
-            <div class="text-pager" data-testid="text-pager">
-              <button class="button" disabled={s.doc.page <= 1} onClick={() => void showPdfPage(s.doc!.page - 1)} data-testid="text-prev">‹ {s.doc.page - 1}</button>
+            // Vertical text runs leftwards, so the next page is on the left.
+            <div class={`text-pager${flip ? ' flip' : ''}`} data-testid="text-pager">
+              <button class="button" disabled={s.doc.page <= 1} onClick={() => void showPdfPage(s.doc!.page - 1)} data-testid="text-prev">{flip ? `${s.doc.page - 1} ›` : `‹ ${s.doc.page - 1}`}</button>
               <span class="muted small">{s.doc.page} / {s.doc.pages}</span>
-              <button class="button primary" disabled={s.doc.page >= s.doc.pages} onClick={() => void showPdfPage(s.doc!.page + 1)} data-testid="text-next">{s.doc.page + 1} ›</button>
+              <button class="button primary" disabled={s.doc.page >= s.doc.pages} onClick={() => void showPdfPage(s.doc!.page + 1)} data-testid="text-next">{flip ? `‹ ${s.doc.page + 1}` : `${s.doc.page + 1} ›`}</button>
             </div>
           )}
         </div>

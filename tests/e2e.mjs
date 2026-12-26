@@ -987,6 +987,39 @@ await shot('09-mined');
   check(cands[0] === '木' && text.includes('吾輩は木である'), `handwritten character recognized and put in the text (${cands.slice(0, 4).join(' ')}; ${text.split('\n')[0]})`);
 }
 
+// 16a. Paged text: in vertical the next page is on the left; the menus can be hidden
+{
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  mkdirSync(join(root, 'test-results'), { recursive: true });
+  const txt = join(root, 'test-results', 'long.txt');
+  writeFileSync(txt, Array.from({ length: 900 }, (_, i) => `吾輩は猫である。名前はまだ無い。${i}`).join('\n'));
+  await page.goto(base);
+  await page.setInputFiles('[data-testid=file-input]', txt);
+  await page.waitForSelector('[data-testid=text-pager]', { timeout: 60_000 });
+  const leftmost = () => page.$eval('[data-testid=text-pager]', (e) => [...e.querySelectorAll('button')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0].dataset.testid);
+  const isVertical = () => page.$eval('[data-testid=reader]', (e) => e.classList.contains('vertical'));
+  const flip = () => page.evaluate(() => [...document.querySelectorAll('.text-panel .toolbar button')].find((b) => /Vertical|Horizontal/.test(b.textContent)).click());
+  const was = await isVertical();
+  const first = await leftmost();
+  await flip();
+  await page.waitForFunction((w) => document.querySelector('[data-testid=reader]').classList.contains('vertical') !== w, was);
+  const second = await leftmost();
+  const [h, v] = was ? [second, first] : [first, second];
+  check(h === 'text-prev' && v === 'text-next', `next page is on the right in horizontal text and on the left in vertical (${h} / ${v})`);
+  if (!was) await flip();
+  await page.click('[data-testid=text-eye]');
+  const shown = () => page.evaluate(() => ({ tabs: getComputedStyle(document.querySelector('.tabs')).display !== 'none', bar: getComputedStyle(document.querySelector('.text-panel .toolbar')).display !== 'none', full: Math.abs(document.querySelector('[data-testid=reader]').getBoundingClientRect().height - innerHeight) < 2 }));
+  const hidden = await shown();
+  await page.click('[data-testid=text-next]');
+  const turned = await page.waitForFunction(() => /^\s*2 \//.test(document.querySelector('[data-testid=text-pager] span')?.textContent ?? ''), null, { timeout: 10_000 }).then(() => true, () => false);
+  const still = await shown();
+  const r = await page.$eval('[data-testid=reader]', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height - 30 }; });
+  await page.mouse.click(r.x, r.y); await page.waitForTimeout(80); await page.mouse.click(r.x, r.y);
+  await page.waitForFunction(() => !document.querySelector('.app.immersive'), null, { timeout: 5000 }).catch(() => {});
+  const back = await shown();
+  check(!hidden.tabs && !hidden.bar && hidden.full && turned && !still.tabs && back.tabs && back.bar, `text can be read with the menus hidden, pages turned, and a double tap brings them back (${JSON.stringify(hidden)} ${turned} ${JSON.stringify(back)})`);
+}
+
 // 16b. Handwriting from the search box: kana and kanji, written into the box
 {
   await page.goto(base);
