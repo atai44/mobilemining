@@ -987,7 +987,7 @@ await shot('09-mined');
   check(cands[0] === '木' && text.includes('吾輩は木である'), `handwritten character recognized and put in the text (${cands.slice(0, 4).join(' ')}; ${text.split('\n')[0]})`);
 }
 
-// 16a. Paged text: in vertical the next page is on the left; the menus can be hidden
+// 16a. Paged text: a bar before the text goes back, one after it goes on; swipes turn pages; menus hide
 {
   const { writeFileSync, mkdirSync } = await import('node:fs');
   mkdirSync(join(root, 'test-results'), { recursive: true });
@@ -995,29 +995,55 @@ await shot('09-mined');
   writeFileSync(txt, Array.from({ length: 900 }, (_, i) => `吾輩は猫である。名前はまだ無い。${i}`).join('\n'));
   await page.goto(base);
   await page.setInputFiles('[data-testid=file-input]', txt);
-  await page.waitForSelector('[data-testid=text-pager]', { timeout: 60_000 });
-  const leftmost = () => page.$eval('[data-testid=text-pager]', (e) => [...e.querySelectorAll('button')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0].dataset.testid);
+  await page.waitForSelector('[data-testid=text-next]', { timeout: 60_000 });
+  const pageNo = () => page.$eval('[data-testid=pager]', (e) => Number(e.innerText.replace(/\s/g, '').split('/')[0]));
+  const onPage = (n) => page.waitForFunction((n) => document.querySelector('[data-testid=pager]')?.innerText.replace(/\s/g, '').startsWith(n + '/'), n, { timeout: 10_000 }).then(() => true, () => false);
   const isVertical = () => page.$eval('[data-testid=reader]', (e) => e.classList.contains('vertical'));
-  const flip = () => page.evaluate(() => [...document.querySelectorAll('.text-panel .toolbar button')].find((b) => /Vertical|Horizontal/.test(b.textContent)).click());
-  const was = await isVertical();
-  const first = await leftmost();
+  const flip = async () => { const was = await isVertical(); await page.evaluate(() => [...document.querySelectorAll('.text-panel .toolbar button')].find((b) => /Vertical|Horizontal/.test(b.textContent)).click()); await page.waitForFunction((w) => document.querySelector('[data-testid=reader]').classList.contains('vertical') !== w, was); };
+  // Where the bars lie in the reader: which edge each is nearest, and how thin.
+  const bars = () => page.evaluate(() => {
+    const reader = document.querySelector('[data-testid=reader]');
+    const side = (id) => { const b = document.querySelector(`[data-testid=${id}]`); if (!b) return null; b.scrollIntoView(); const r = b.getBoundingClientRect(), q = reader.getBoundingClientRect(); const wide = r.width > r.height; return { wide, thin: Math.round(Math.min(r.width, r.height)), at: wide ? (r.top - q.top < q.bottom - r.bottom ? 'top' : 'bottom') : (r.left - q.left < q.right - r.right ? 'left' : 'right') }; };
+    return { prev: side('text-prev'), next: side('text-next') };
+  });
+  const swipe = (dx, dy) => page.evaluate(([dx, dy]) => {
+    const el = document.querySelector('[data-testid=reader]'), r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const t = (x, y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+    el.dispatchEvent(new TouchEvent('touchstart', { touches: [t(x, y)], changedTouches: [t(x, y)], bubbles: true }));
+    el.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(x + dx, y + dy)], bubbles: true }));
+  }, [dx, dy]);
+  if (await isVertical()) await flip();
+  const first = await bars();
+  await page.click('[data-testid=text-next]');
+  const went = await onPage(2);
+  const h = await bars();
   await flip();
-  await page.waitForFunction((w) => document.querySelector('[data-testid=reader]').classList.contains('vertical') !== w, was);
-  const second = await leftmost();
-  const [h, v] = was ? [second, first] : [first, second];
-  check(h === 'text-prev' && v === 'text-next', `next page is on the right in horizontal text and on the left in vertical (${h} / ${v})`);
-  if (!was) await flip();
+  const v = await bars();
+  check(!first.prev && went && h.prev?.at === 'top' && h.next?.at === 'bottom' && h.prev.wide && v.prev?.at === 'right' && v.next?.at === 'left' && !v.prev.wide && h.prev.thin <= 34 && v.next.thin <= 34,
+    `thin page bars: back before the text, on after it (horizontal ${h.prev?.at}/${h.next?.at}, vertical ${v.prev?.at}/${v.next?.at}, ${h.prev?.thin}px; none back on page 1: ${!first.prev})`);
+  // Vertical: across the lines is up/down; at the end of the page a further swipe goes on.
+  await swipe(0, -120); const s3 = await onPage(3);
+  await swipe(0, 120); const s2 = await onPage(2);
+  await swipe(150, 0); const stay = (await page.waitForTimeout(300), await pageNo()) === 2; // at the start: this only scrolls
+  await page.$eval('[data-testid=reader]', (e) => (e.scrollLeft = -(e.scrollWidth - e.clientWidth)));
+  await swipe(150, 0); const pulled = await onPage(3);
+  await flip();
+  await swipe(-120, 0); const s4 = await onPage(4);
+  await swipe(120, 0); const s3b = await onPage(3);
+  await swipe(0, -150); const stay2 = (await page.waitForTimeout(300), await pageNo()) === 3;
+  check(s3 && s2 && stay && pulled && s4 && s3b && stay2, `a swipe turns the page (vertical: up ${s3}, down ${s2}, on past the end ${pulled}, not mid-page ${stay}; horizontal: left ${s4}, right ${s3b}, scrolling does not ${stay2})`);
   await page.click('[data-testid=text-eye]');
   const shown = () => page.evaluate(() => ({ tabs: getComputedStyle(document.querySelector('.tabs')).display !== 'none', bar: getComputedStyle(document.querySelector('.text-panel .toolbar')).display !== 'none', full: Math.abs(document.querySelector('[data-testid=reader]').getBoundingClientRect().height - innerHeight) < 2 }));
   const hidden = await shown();
+  await page.$eval('[data-testid=text-next]', (e) => e.scrollIntoView());
   await page.click('[data-testid=text-next]');
-  const turned = await page.waitForFunction(() => /^\s*2 \//.test(document.querySelector('[data-testid=text-pager] span')?.textContent ?? ''), null, { timeout: 10_000 }).then(() => true, () => false);
+  const turned = await page.waitForFunction(() => !!document.querySelector('.app.immersive') && document.querySelector('[data-testid=reader]').scrollTop === 0, null, { timeout: 10_000 }).then(() => true, () => false);
   const still = await shown();
   const r = await page.$eval('[data-testid=reader]', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height - 30 }; });
   await page.mouse.click(r.x, r.y); await page.waitForTimeout(80); await page.mouse.click(r.x, r.y);
   await page.waitForFunction(() => !document.querySelector('.app.immersive'), null, { timeout: 5000 }).catch(() => {});
   const back = await shown();
-  check(!hidden.tabs && !hidden.bar && hidden.full && turned && !still.tabs && back.tabs && back.bar, `text can be read with the menus hidden, pages turned, and a double tap brings them back (${JSON.stringify(hidden)} ${turned} ${JSON.stringify(back)})`);
+  check(!hidden.tabs && !hidden.bar && hidden.full && turned && !still.tabs && back.tabs && back.bar && (await pageNo()) === 4, `text can be read with the menus hidden, pages turned, and a double tap brings them back (${JSON.stringify(hidden)} ${turned} ${JSON.stringify(back)})`);
 }
 
 // 16b. Handwriting from the search box: kana and kanji, written into the box

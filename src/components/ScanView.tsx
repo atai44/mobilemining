@@ -188,13 +188,17 @@ export function ScanView() {
 
   // With the menus hidden, a double tap on the page brings them back (and closes what the first
   // tap of the two looked up).
-  const lastTap = useRef({ t: 0, x: 0, y: 0 });
+  // (The first tap may open the dictionary under the finger: the second then lands on the panel.
+  // It still counts, and is kept from pressing whatever is there.)
+  const lastTap = useRef({ t: 0, x: 0, y: 0, panel: false });
   const onRootClick = (e: MouseEvent) => {
-    if (!immersive.value || (e.target as Element).closest?.('.dict-panel')) return;
+    if (!immersive.value || (e.target as Element).closest?.('.page-edge')) return;
+    const panel = !!(e.target as Element).closest?.('.dict-panel');
     const prev = lastTap.current;
-    lastTap.current = { t: e.timeStamp, x: e.clientX, y: e.clientY };
-    if (e.timeStamp - prev.t < 350 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 40) {
-      lastTap.current = { t: 0, x: 0, y: 0 };
+    lastTap.current = { t: e.timeStamp, x: e.clientX, y: e.clientY, panel };
+    if (!prev.panel && e.timeStamp - prev.t < 350 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 40) {
+      lastTap.current = { t: 0, x: 0, y: 0, panel: false };
+      if (panel) { e.stopPropagation(); e.preventDefault(); }
       immersive.value = false;
       setPopup(null);
     }
@@ -225,7 +229,7 @@ export function ScanView() {
   panelSizeRef.current = panelSize;
 
   return (
-    <div class={`scan ${livePopup ? 'has-panel' : ''} ${dictOnly ? 'dict-only' : ''}`} ref={rootRef} onClick={onRootClick} style={{ '--panel-size': `${Math.round(panelSize * 100)}%` }}>
+    <div class={`scan ${livePopup ? 'has-panel' : ''} ${dictOnly ? 'dict-only' : ''}`} ref={rootRef} onClickCapture={onRootClick} style={{ '--panel-size': `${Math.round(panelSize * 100)}%` }}>
       <div class="scan-main">
         {effectiveMode === 'image' ? (
           <ImageReader highlight={hl} onTap={lookupAt} onEmptyTap={() => setPopup(null)} onShowText={() => setMode('text')} />
@@ -744,6 +748,18 @@ function PageBar({ doc, onClose }: { doc: { page: number; pages: number }; onClo
   );
 }
 
+/** A thin bar at the start or end of a page of text, with a triangle: the page before, or the next. */
+function PageEdge({ dir, vertical }: { dir: 1 | -1; vertical: boolean }) {
+  const doc = scan.value!.doc!;
+  // The triangle points away from the text: up/down for horizontal lines, right/left for columns.
+  const turn = vertical ? (dir > 0 ? 270 : 90) : dir > 0 ? 180 : 0;
+  return (
+    <button class="page-edge" onClick={(e) => { e.stopPropagation(); void showPdfPage(doc.page + dir); }} aria-label={dir > 0 ? `Next page (${doc.page + 1} of ${doc.pages})` : `Previous page (${doc.page - 1} of ${doc.pages})`} data-testid={dir > 0 ? 'text-next' : 'text-prev'}>
+      <svg viewBox="0 0 24 24" width="16" height="16" style={{ transform: `rotate(${turn}deg)` }} aria-hidden="true"><path d="M12 6l8 12H4z" fill="currentColor" /></svg>
+    </button>
+  );
+}
+
 /** The eye in the top corner of the page (below whatever bars are showing): puts the menus away. */
 function EyeToggle() {
   if (lookupPanel.value || immersive.value) return null;
@@ -1090,6 +1106,29 @@ function TextPanel({ highlight, onTap, onShowImage }: {
 
   const empty = !s.text.length;
   const flip = d.vertical && !lookupPanel.value;
+  // A text document in pages: a bar before the text goes back a page, one after it goes on, and
+  // so does a swipe (across the lines, or further in the reading direction when already at the end).
+  const paged = !!s.doc && s.doc.pages > 1 && !s.canvas;
+  const swipe = useRef<{ x: number; y: number; atStart: boolean; atEnd: boolean } | null>(null);
+  const swipeStart = (e: TouchEvent) => {
+    const el = readerRef.current;
+    if (e.touches.length !== 1 || !el || lookupPanel.value) { swipe.current = null; return; }
+    const pos = flip ? -el.scrollLeft : el.scrollTop, max = flip ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+    swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, atStart: pos <= 1, atEnd: pos >= max - 1 };
+  };
+  const swipeEnd = (e: TouchEvent) => {
+    const st = swipe.current, t = e.changedTouches[0];
+    swipe.current = null;
+    if (!st || !t || e.touches.length || !s.doc || !window.getSelection()?.isCollapsed) return;
+    const dx = t.clientX - st.x, dy = t.clientY - st.y;
+    // `on`: how far the finger went the way that brings the following text; `across`: across the lines.
+    const [on, across] = flip ? [dx, -dy] : [-dy, -dx];
+    let dir = 0;
+    if (Math.abs(across) > 70 && Math.abs(across) > 2 * Math.abs(on)) dir = across > 0 ? 1 : -1;
+    else if (Math.abs(on) > 90 && Math.abs(on) > 2 * Math.abs(across)) dir = on > 0 && st.atEnd ? 1 : on < 0 && st.atStart ? -1 : 0;
+    const page = s.doc.page + dir;
+    if (dir && page >= 1 && page <= s.doc.pages) void showPdfPage(page);
+  };
   return (
     <section class="text-panel">
       <div class="toolbar tools">
@@ -1115,7 +1154,8 @@ function TextPanel({ highlight, onTap, onShowImage }: {
           </div>
         </div>
       ) : (
-        <div ref={readerRef} class={`reader ${d.vertical && !lookupPanel.value ? 'vertical' : ''}`} lang={textLang()} style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} data-testid="reader">
+        <div ref={readerRef} class={`reader ${flip ? 'vertical' : ''}`} lang={textLang()} style={{ fontSize: `${d.fontSize}px` }} onClick={onClick} onTouchStart={paged ? swipeStart : undefined} onTouchEnd={paged ? swipeEnd : undefined} data-testid="reader">
+          {paged && s.doc!.page > 1 && <PageEdge dir={-1} vertical={flip} />}
           {empty && !s.busy && <p class="muted small placeholder">{s.error ? s.error : 'No text'}</p>}
           {empty && s.busy && <p class="muted small placeholder">Reading…</p>}
           {lines.map((ln) => (
@@ -1132,14 +1172,7 @@ function TextPanel({ highlight, onTap, onShowImage }: {
               }, rubyAt)}
             </p>
           ))}
-          {s.doc && s.doc.pages > 1 && !s.canvas && (
-            // Vertical text runs leftwards, so the next page is on the left.
-            <div class={`text-pager${flip ? ' flip' : ''}`} data-testid="text-pager">
-              <button class="button" disabled={s.doc.page <= 1} onClick={() => void showPdfPage(s.doc!.page - 1)} data-testid="text-prev">{flip ? `${s.doc.page - 1} ›` : `‹ ${s.doc.page - 1}`}</button>
-              <span class="muted small">{s.doc.page} / {s.doc.pages}</span>
-              <button class="button primary" disabled={s.doc.page >= s.doc.pages} onClick={() => void showPdfPage(s.doc!.page + 1)} data-testid="text-next">{flip ? `‹ ${s.doc.page + 1}` : `${s.doc.page + 1} ›`}</button>
-            </div>
-          )}
+          {paged && s.doc!.page < s.doc!.pages && <PageEdge dir={1} vertical={flip} />}
         </div>
       )}
     </section>
